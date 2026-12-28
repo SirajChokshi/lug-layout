@@ -542,6 +542,117 @@ it.each([
   },
 );
 
+function roundedLoop(width: number, deep: number, turn: 1 | -1, from: StudPoint): StudPoint[] {
+  const radius = 42;
+  const middle = (from[0] + from[1]) / 2;
+  const [right, left] = [middle + width / 2 - radius, middle - width / 2 + radius];
+  const at = (x: number, z: number): StudPoint => [x, turn * z];
+  const arc = (x: number, z: number, fromDeg: number): StudPoint[] =>
+    arcPoints([x, z], radius, fromDeg, fromDeg + 90).map(([px, pz]) => at(px, pz));
+  const line = (a: StudPoint, b: StudPoint): StudPoint[] =>
+    linePoints(a, b).map(([px, pz]) => at(px, pz));
+  return chained(
+    line([from[0], 0], [right, 0]),
+    arc(right, radius, -90),
+    line([right + radius, radius], [right + radius, deep - radius]),
+    arc(right, deep - radius, 0),
+    line([right, deep], [left, deep]),
+    arc(left, deep - radius, 90),
+    line([left - radius, deep - radius], [left - radius, radius]),
+    arc(left, radius, 180),
+    line([left, 0], [from[1], 0]),
+  );
+}
+
+it.each([
+  { width: 141, deep: 103, turn: 1, phase: 0.4 },
+  { width: 154, deep: 118, turn: -1, phase: 1.3 },
+  { width: 187, deep: 94, turn: 1, phase: 2.6 },
+  { width: 219, deep: 137, turn: 1, phase: 2.6 },
+] as const)(
+  "closes a loop $width by $deep studs drawn by hand in one stroke, though its sides are no whole number of straights, along the drawing all the way round",
+  async ({ width, deep, turn, phase }) => {
+    const bundle = await trackBundle();
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
+    const stroke = drawStroke(layout, byHand(roundedLoop(width, deep, turn, [0, 0]), phase));
+
+    expect(stroke.commit.blocked).toBeNull();
+    expect(stroke.commit.joined).toBe(true);
+    expect(layout.openEnds()).toHaveLength(0);
+    expect(layout.joinedPairs()).toBe(layout.pieceCount);
+    expect(furthestFromStroke(stroke)).toBeLessThanOrEqual(Number(layout.kit.straightStuds));
+  },
+);
+
+it.each([
+  { straights: 3, width: 183, deep: 131, turn: 1, phase: 0.9, smart: "on" },
+  { straights: 3, width: 169, deep: 113, turn: 1, phase: 0.9, smart: "off" },
+  { straights: 5, width: 215, deep: 123, turn: -1, phase: 2.1, smart: "on" },
+  { straights: 4, width: 201, deep: 109, turn: 1, phase: 1.7, smart: "off" },
+] as const)(
+  "joins both ends of a line of $straights straights with one stroke drawn round from the first to the second, along the drawing all the way, with Smart track $smart",
+  async ({ straights, width, deep, turn, phase, smart }) => {
+    const bundle = await trackBundle();
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
+    layout.setSmart(smart === "on");
+    const length = straights * Number(layout.kit.straightStuds);
+    drawStroke(layout, linePoints([0, 0], [length, 0]));
+    const line = layout.pieceCount;
+    const stroke = drawStroke(layout, byHand(roundedLoop(width, deep, turn, [length, 0]), phase));
+
+    expect(line).toBe(straights);
+    expect(stroke.commit.refusal).toBeNull();
+    expect(stroke.commit.joined).toBe(true);
+    expect(layout.openEnds()).toHaveLength(0);
+    expect(layout.joinedPairs()).toBe(layout.pieceCount);
+    expect(furthestFromStroke(stroke)).toBeLessThanOrEqual(Number(layout.kit.straightStuds));
+  },
+);
+
+it.each([
+  { past: 6, width: 154, deep: 118, turn: -1, phase: 1.3 },
+  { past: 12, width: 187, deep: 94, turn: 1, phase: 2.6 },
+] as const)(
+  "closes a loop drawn in one stroke whose last $past studs run on past where it began, over its own first piece",
+  async ({ past, width, deep, turn, phase }) => {
+    const bundle = await trackBundle();
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
+    const stroke = drawStroke(layout, byHand(roundedLoop(width, deep, turn, [0, past]), phase));
+
+    expect(stroke.commit.refusal).toBeNull();
+    expect(stroke.commit.joined).toBe(true);
+    expect(layout.openEnds()).toHaveLength(0);
+    expect(layout.joinedPairs()).toBe(layout.pieceCount);
+    expect(furthestFromStroke(stroke)).toBeLessThanOrEqual(Number(layout.kit.straightStuds));
+  },
+);
+
+it.each([
+  { past: 6, width: 183, deep: 131, turn: 1, phase: 0.9, smart: "on" },
+  { past: 6, width: 169, deep: 113, turn: 1, phase: 0.9, smart: "off" },
+  { past: 25, width: 215, deep: 123, turn: -1, phase: 2.1, smart: "on" },
+  { past: 40, width: 201, deep: 109, turn: 1, phase: 1.7, smart: "off" },
+] as const)(
+  "joins both ends of a line of 4 straights with one stroke that goes in through its second end and runs on $past studs along it, with Smart track $smart",
+  async ({ past, width, deep, turn, phase, smart }) => {
+    const bundle = await trackBundle();
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
+    layout.setSmart(smart === "on");
+    const length = 4 * Number(layout.kit.straightStuds);
+    drawStroke(layout, linePoints([0, 0], [length, 0]));
+    const line = layout.pieceCount;
+    const round = roundedLoop(width, deep, turn, [length, 0]);
+    const stroke = drawStroke(layout, byHand(chained(round, linePoints([0, 0], [past, 0])), phase));
+
+    expect(line).toBe(4);
+    expect(stroke.commit.refusal).toBeNull();
+    expect(stroke.commit.joined).toBe(true);
+    expect(layout.openEnds()).toHaveLength(0);
+    expect(layout.joinedPairs()).toBe(layout.pieceCount);
+    expect(furthestFromStroke(stroke)).toBeLessThanOrEqual(Number(layout.kit.straightStuds));
+  },
+);
+
 const SQUARED_LOOP = byHand(
   chained(
     linePoints([0, 0], [80, 0]),

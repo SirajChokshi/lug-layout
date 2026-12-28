@@ -92,7 +92,7 @@
     "packages/domain/src/track/search-budget.ts": 36,
     "packages/domain/src/track/siding-ends.ts": 191,
     "packages/domain/src/track/stroke-path.ts": 146,
-    "packages/domain/src/track/stroke-router.ts": 447,
+    "packages/domain/src/track/stroke-router.ts": 437,
     "packages/domain/src/track/track-arrangement.ts": 76,
     "packages/domain/src/track/track-blueprints.ts": 230,
     "packages/domain/src/track/track-clearance.ts": 475,

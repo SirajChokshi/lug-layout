@@ -1,7 +1,7 @@
 import { STUD_LDU } from "@brr/math";
 import type { GhostVerdict, WorldBox } from "@brr/render";
 import type { FillView } from "./fill-tool.ts";
-import { reasonText } from "../outcomes/reason-text.ts";
+import { onHiddenLayer, reasonText } from "../outcomes/reason-text.ts";
 import {
   effectivePlacementMode,
   magnetMove,
@@ -375,21 +375,31 @@ function verb(count: number, one: string, many: string): string {
   return count === 1 ? one : many;
 }
 
+function shownName(model: PlacedModelView): string {
+  return model.label || model.item;
+}
+
+function modelName(model: PlacedModelView): string {
+  return `${shownName(model)}${onHiddenLayer(model.hiddenLayer)}`;
+}
+
 function modelNames(models: ReadonlyArray<PlacedModelView>, byName = false): string | null {
-  const seen = new Set<string>();
-  const labels: string[] = [];
+  const distinct = new Map<string, PlacedModelView>();
   for (const model of models) {
     const key = byName
-      ? model.label || model.item
+      ? modelName(model)
       : `${model.item}@${model.pose.x},${model.pose.yPlates},${model.pose.z}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    labels.push(model.label || model.item);
+    if (!distinct.has(key)) distinct.set(key, model);
   }
-  const [first, second] = labels;
-  if (first === undefined) return null;
-  if (second === undefined) return first;
-  return labels.length === 2 ? `${first} and ${second}` : `${first} and ${labels.length - 1} more`;
+  const named = [...distinct.values()];
+  const layer = named[0]?.hiddenLayer;
+  if (named.every((model) => model.hiddenLayer?.id === layer?.id)) {
+    const listed = namesText(named.map(shownName));
+    return listed === null ? null : `${listed}${onHiddenLayer(layer)}`;
+  }
+  const hidden = named.filter((model) => model.hiddenLayer !== undefined);
+  const shown = named.filter((model) => model.hiddenLayer === undefined);
+  return namesText([...hidden, ...shown].map(modelName));
 }
 
 function plates(count: number): string {
@@ -474,7 +484,7 @@ function trackPartners(seam: ReadonlyArray<SeamShortfall>): string {
   const byName = new Map<string, number>();
   for (const { partner, endsJoined } of seam) {
     if (endsJoined === 0) continue;
-    const name = partner ? partner.label || partner.item : "the laid track";
+    const name = partner ? modelName(partner) : "the laid track";
     byName.set(name, (byName.get(name) ?? 0) + endsJoined);
   }
   if (byName.size === 0) return "";
@@ -516,6 +526,12 @@ function studsApart(ldu: number): string {
   return `${studs} ${studs === "1" ? "stud" : "studs"}`;
 }
 
+function trackOf(partner: PlacedModelView): string {
+  return partner.hiddenLayer === undefined
+    ? `${shownName(partner)}'s track`
+    : `the track of ${modelName(partner)}`;
+}
+
 function seamMissText(row: SeamShortfall): string {
   const apart: string[] = [];
   if (row.missAlongLdu !== 0) apart.push(`${studsApart(row.missAlongLdu)} along`);
@@ -523,7 +539,7 @@ function seamMissText(row: SeamShortfall): string {
   if (row.missPlates !== 0) {
     apart.push(`${plates(Math.abs(row.missPlates))} ${row.missPlates > 0 ? "lower" : "higher"}`);
   }
-  const whose = row.partner ? `${row.partner.label || row.partner.item}'s track` : "the laid track";
+  const whose = row.partner ? trackOf(row.partner) : "the laid track";
   return `its track misses ${whose} by ${apart.join(" and ")}`;
 }
 
@@ -531,7 +547,7 @@ function seamLines({ seam }: PlacementHover): PlacementLine[] {
   const lines: PlacementLine[] = [];
   for (const { partner, pinsMet, pinPlaces } of seam ?? NO_SEAM) {
     if (pinsMet >= pinPlaces) continue;
-    const along = partner ? ` along ${partner.label || partner.item}` : "";
+    const along = partner ? ` along ${modelName(partner)}` : "";
     const places = pinPlaces === 1 ? "place" : "places";
     lines.push(line("seam", `Pins meet at ${pinsMet} of ${pinPlaces} ${places}${along}`));
   }
@@ -840,10 +856,7 @@ function partnerNames(
   partners: ReadonlyArray<RoadPartnerInput>,
 ): string {
   const names = [...new Set(partners.map((partner) => shortName(catalog, partner.item)))];
-  const [first, second] = names;
-  if (first === undefined) return ANOTHER_PIECE;
-  if (second === undefined) return first;
-  return names.length === 2 ? `${first} and ${second}` : `${first} and ${names.length - 1} more`;
+  return namesText(names) ?? ANOTHER_PIECE;
 }
 
 function cellsOf(

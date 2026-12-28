@@ -38,6 +38,7 @@ const TRAIN: PlayTrainView = {
   endAhead: false,
   signal: null,
   route: -1,
+  autopilot: "off",
   routes: [],
   xLdu: 0,
   zLdu: 0,

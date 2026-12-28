@@ -545,6 +545,7 @@ import { ReusedBoxes } from "./reused-boxes.ts";
 import { effectivePlacementMode } from "./placement-mode.ts";
 import { SEAT_POSE_X, SEAT_POSE_Z, SEAT_X, SEAT_Z } from "./model-track-frame.ts";
 import {
+  hiddenFootingReasons,
   hitReason,
   liftStrandsReason,
   mateCounts,
@@ -557,6 +558,7 @@ import { ROAD_REASON } from "./road-reasons.ts";
 import {
   reasonLine,
   reasonText,
+  withRemediesText,
   type LocationFormatter,
   type ReasonContext,
 } from "../outcomes/reason-text.ts";
@@ -566,6 +568,7 @@ import { tallyText } from "../commands/tool-hints.ts";
 import type { LayerReason } from "../layers/layer-service.ts";
 import {
   colourSubject,
+  hiddenLayerSubject,
   layerSubject,
   layoutPieceSubject,
   ledBy,
@@ -813,9 +816,11 @@ import {
 } from "./layout-objects.ts";
 import {
   ANY_SELECTION,
+  SELECT_KINDS_LABEL,
   beyondCut,
   cutSideOf,
   filterTakes,
+  kindsTake,
   type BoxRule,
   type CutSide,
   type SelectionFilter,
@@ -2911,6 +2916,10 @@ interface GroupRiders extends CarriedAlong {
 
 const NO_RIDERS: GroupRiders = { ...NOTHING_CARRIED, strandsNone: false };
 
+function standingSubjects({ models, pieces }: CarriedAlong): ReadonlyArray<Subject> {
+  return [...models.map(modelSubject), ...pieces.map((index) => trackPieceSubject(index, null))];
+}
+
 interface ChosenCounts {
   readonly models: number;
   readonly looseParts?: number;
@@ -3033,6 +3042,10 @@ interface HeldGroup extends GroupEdit {
   readonly placement: GroupPlacement | null;
   readonly kitName: string | null;
   readonly leftOut?: HeldLeftOut;
+}
+
+function isHeldGroup(edit: GroupEdit): edit is HeldGroup {
+  return "frame" in edit;
 }
 
 interface HeldTrain {
@@ -3845,6 +3858,7 @@ const NO_INSTANCES: PartInstances = {
   matrices: new Float64Array(0),
 };
 const SELECT_DRAG_MOVE = "select drag move";
+const HELD_TRAIN = "held train";
 const LATE_AIM_FRAMES = 2;
 interface SelectionJoinsKey {
   readonly members: ReadonlyArray<SelectionMember>;
@@ -6156,6 +6170,8 @@ export class Editor implements IEditor, IEditedWorld {
   private liftCheckedAt: LatticePose | null = null;
   private liftPlanModel: PlacedModel | null = null;
   private readonly placedViews = new Map<number, KeptPlacedView>();
+  private readonly hiddenLayers = new Map<number, Subject>();
+  private readonly toldHidden = new WeakMap<Reason, Reason>();
   private readonly overlappedPartBoxes = new WeakMap<PlacedModel, Float64Array>();
   private readonly checkLiftedPose = (): void => {
     const connected = this.liftChecked;
@@ -7129,7 +7145,7 @@ export class Editor implements IEditor, IEditedWorld {
   private dropGoneFilterLayer(): void {
     const filter = this.state.selectionFilter;
     if (filter.layer === null || this.isPartsLayer(filter.layer)) return;
-    this.update({ selectionFilter: { ...filter, layer: null } });
+    this.update({ selectionFilter: { ...filter, layer: null }, selectionRefusal: null });
   }
 
   private isPartsLayer(layer: number): boolean {
@@ -13829,17 +13845,19 @@ export class Editor implements IEditor, IEditedWorld {
       );
       return check;
     }
-    check.trackBlock = this.modelTrackBlock(placeable, x, z, rot, check.yPlates, NO_TRACK_SKIP);
-    const unjudged = check.trackBlock === null ? null : this.unjudgedTrackReason(check.trackBlock);
+    const block = this.modelTrackBlock(placeable, x, z, rot, check.yPlates, NO_TRACK_SKIP);
+    check.trackBlock = block;
+    const unjudged = block === null ? null : this.unjudgedTrackReason(block);
     if (unjudged !== null) {
-      check.refusal = unjudged;
+      check.refusal = this.namingHiddenLayer(unjudged);
       return check;
     }
     if (train) {
-      check.refusal = check.trackBlock ? offRails(check.trackBlock) : this.awayFromRails();
+      check.refusal = block ? offRails(block) : this.awayFromRails();
       return check;
     }
-    check.refusal = this.roadOverlap(placeable, placedRoads, pose)?.reason ?? null;
+    const road = this.roadOverlap(placeable, placedRoads, pose)?.reason ?? null;
+    check.refusal = road ?? (block === null ? null : this.namingHiddenLayer(block));
     return check;
   }
 
@@ -16072,10 +16090,8 @@ export class Editor implements IEditor, IEditedWorld {
 
   private unsupportedOf(choice: PlacementChoice): Unsupported | null {
     switch (choice.footing) {
-      case "tips": {
-        const under = this.searchModels.get(choice.footedBy);
-        return { kind: "tips", off: under ? modelSubject(under) : null };
-      }
+      case "tips":
+        return { kind: "tips", off: this.placedViewOf(choice.footedBy) };
       case "below-table":
         return { kind: "below-table" };
       case "mated":
@@ -16177,7 +16193,8 @@ export class Editor implements IEditor, IEditedWorld {
       this.unseatableCount,
     );
     const model = owner < 0 ? undefined : this.searchModels.get(owner);
-    return model === undefined ? null : reasonFor(REASON.cannotSeatExactly, [modelSubject(model)]);
+    if (model === undefined) return null;
+    return this.namingHiddenLayer(reasonFor(REASON.cannotSeatExactly, [modelSubject(model)]));
   }
 
   private readonly gatherUnseatable = (model: PlacedModel, owner: number): void => {
@@ -17602,20 +17619,38 @@ export class Editor implements IEditor, IEditedWorld {
   private placedViewOf(owner: number): PlacedModelView | null {
     const model = this.searchModels.get(owner);
     if (!model) return null;
-    const { x, z, yPlates, rot } = model.handle;
+    const { x, z, yPlates, rot, layer } = model.handle;
     const { id: item, label } = model.placeable;
+    const hiddenLayer = this.hiddenLayerOf(layer);
     const kept = this.placedViews.get(owner);
     if (
       kept !== undefined &&
       kept.handle === model.handle &&
       kept.view.item === item &&
-      kept.view.label === label
+      kept.view.label === label &&
+      kept.view.hiddenLayer === hiddenLayer
     ) {
       return kept.view;
     }
-    const view = { id: modelSubject(model).id, item, label, pose: { x, z, yPlates, rot } };
+    const id = modelSubject(model).id;
+    const pose = { x, z, yPlates, rot };
+    const view: PlacedModelView =
+      hiddenLayer === undefined
+        ? { id, item, label, pose }
+        : { id, item, label, pose, hiddenLayer };
     this.placedViews.set(owner, new KeptPlacedView(model.handle, view));
     return view;
+  }
+
+  private hiddenLayerOf(id: number): Subject | undefined {
+    const table = this.layers.table();
+    if (!table.isHidden(id)) return undefined;
+    const name = table.layer(id)?.name ?? "";
+    const known = this.hiddenLayers.get(id);
+    if (known !== undefined && known.name === name) return known;
+    const hidden = hiddenLayerSubject(id, name);
+    this.hiddenLayers.set(id, hidden);
+    return hidden;
   }
 
   private refusalHitAsset(overlap: OverlapHit): PartAsset | null {
@@ -18263,7 +18298,9 @@ export class Editor implements IEditor, IEditedWorld {
     const accepted = this.trackWorld.withoutLaid(skip.moving, () =>
       this.search.accepts(connected, pose, floor, this.tileChoice.overlap),
     );
-    if (block !== null) return { pose, replaces: replaces.length, joins: 0, refusal: block };
+    if (block !== null) {
+      return { pose, replaces: replaces.length, joins: 0, refusal: this.namingHiddenLayer(block) };
+    }
     if (!accepted) return null;
     this.modelInsert = { pose, replaces };
     return { pose, replaces: replaces.length, joins: insertion.joins, refusal: null };
@@ -19200,7 +19237,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.dropping = true;
     try {
-      this.placeAt(active, pose, lifted, eventTimeMs, pins.seated);
+      this.placeAt(active, pose, lifted, eventTimeMs, pins.seated, hiddenFootingReasons(placement));
     } finally {
       this.dropping = false;
     }
@@ -20100,7 +20137,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const picked = pick();
-    const refusal = picked ? this.selectionRefusal(picked) : null;
+    const refusal = picked ? this.selectionRefusal(picked) : this.outsideFilterRefusal();
     if (refusal !== null) {
       this.select([]);
       this.update({ selectionRefusal: refusal });
@@ -20867,7 +20904,11 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.mode !== "select" || this.gesture) return;
     this.dismissFailedPick();
     const picked = this.pickAt(ndcX, ndcY);
-    if (!picked) return;
+    if (!picked) {
+      const outside = this.outsideFilterRefusal();
+      if (outside !== null) this.update({ selectionRefusal: outside });
+      return;
+    }
     const refusal = this.selectionRefusal(picked);
     if (refusal !== null) {
       this.update({ selectionRefusal: refusal });
@@ -21070,7 +21111,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     this.hoverStale = true;
-    this.update({ selectionFilter: { ...requested, layer } });
+    this.update({ selectionFilter: { ...requested, layer }, selectionRefusal: null });
   }
 
   selectedPlacements(): ReadonlyArray<PlacementKey> {
@@ -21359,12 +21400,17 @@ export class Editor implements IEditor, IEditedWorld {
     locked: ReadonlyArray<SelectionMember>,
     chosen: ReadonlyArray<SelectionMember>,
     hidden: ReadonlyArray<SelectionMember> = [],
+    filteredOut: ReadonlyArray<SelectionMember> = [],
   ): void {
     const inBlockedGroups = chosen.filter(
       (member) => this.selectable(member) && !this.selection.has(member),
     );
+    const outsideFilter = filteredOut.filter((member) => !this.selection.has(member));
     const leftOut = [
       ...(hidden.length > 0 ? [`${tallyText(tallyOf(hidden))} on hidden layers left out.`] : []),
+      ...(outsideFilter.length > 0
+        ? [`${tallyText(tallyOf(outsideFilter))} outside the Select filter left out.`]
+        : []),
       ...(locked.length > 0 ? [`${tallyText(tallyOf(locked))} on locked layers left out.`] : []),
       ...(inBlockedGroups.length > 0
         ? [
@@ -21397,9 +21443,13 @@ export class Editor implements IEditor, IEditedWorld {
     return handle !== null && (this.trainLayer(handle) ?? BASE_LAYER_ID) === filter.layer;
   }
 
-  private pickOnRay(ray: Float64Array, out: MemberHit, drill = false): boolean {
-    const layers = this.pickedLayers;
-    const filter = this.state.selectionFilter;
+  private pickOnRay(
+    ray: Float64Array,
+    out: MemberHit,
+    drill = false,
+    filter: SelectionFilter = this.state.selectionFilter,
+  ): boolean {
+    const layers = filter.layer === null ? this.layers.table() : this.pickedLayers;
     const models = this.placed.models();
     const holds = this.levelHold();
     let best: PlacedModel | null = null;
@@ -21483,10 +21533,54 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private withClearRemedy(cause: Reason): Reason {
+    if (cause.remedies !== undefined) return cause;
+    if (cause.subjects.at(-1)?.kind === SUBJECT.hiddenLayer) {
+      return { ...cause, remedies: [{ code: REMEDY.showLayer, subjects: [] }] };
+    }
     const [blocker, other] = cause.subjects;
-    if (cause.remedies !== undefined || blocker === undefined || other !== undefined) return cause;
+    if (blocker === undefined || other !== undefined) return cause;
     if (!CLEARED_BY_MOVING.has(cause.code) || !this.clearable(blocker)) return cause;
     return { ...cause, remedies: [{ code: CORE_REMEDY.clear, subjects: [] }] };
+  }
+
+  private withAloneRemedy(
+    edit: GroupEdit,
+    targets: GroupTargets,
+    refusal: RefusedClick,
+  ): RefusedClick {
+    if (!this.fitsAlone(edit, targets)) return refusal;
+    const told = refusal.cause ?? explained(refusal.reason || DOESNT_FIT);
+    const remedies = [
+      ...(this.withClearRemedy(told).remedies ?? []),
+      { code: REMEDY.moveAlone, subjects: [] },
+    ];
+    return {
+      ...refusal,
+      cause: { ...told, remedies },
+      reason: withRemediesText(refusal.reason, told.remedies, remedies),
+    };
+  }
+
+  private fitsAlone(edit: GroupEdit, { modelPoses, piecePoses }: GroupTargets): boolean {
+    const { riders = NOTHING_CARRIED } = edit;
+    if (riders.models.length + riders.pieces.length === 0) return false;
+    const alone = this.groupEdit(this.selection.acting, "move", true);
+    const same =
+      alone.models.length === edit.models.length - riders.models.length &&
+      alone.pieces.length === edit.pieces.length - riders.pieces.length &&
+      alone.models.every((member, i) => member.model === edit.models[i]?.model) &&
+      alone.pieces.every((piece, i) => piece.index === edit.pieces[i]?.index);
+    if (!same) return false;
+    const placed = this.placeGroup(
+      alone,
+      {
+        modelPoses: modelPoses.slice(0, alone.models.length),
+        piecePoses: piecePoses.slice(0, alone.pieces.length),
+      },
+      false,
+    );
+    const held = isHeldGroup(edit) ? this.heldOnLevel({ ...edit, ...alone }, placed) : placed;
+    return held.refusal === null;
   }
 
   private clearable({ kind, id }: Subject): boolean {
@@ -21788,7 +21882,29 @@ export class Editor implements IEditor, IEditedWorld {
     const block = this.trackPlacementReason(placeable, pose, lifted);
     if (block === null) return null;
     const train = this.activeTrain !== null && this.active === placeable;
-    return this.unjudgedTrackReason(block) ?? (train ? offRails(block) : block);
+    const unjudged = this.unjudgedTrackReason(block);
+    return unjudged === null && train ? offRails(block) : this.namingHiddenLayer(unjudged ?? block);
+  }
+
+  private namingHiddenLayer(cause: Reason): Reason {
+    const named = cause.subjects[0];
+    const hidden = named === undefined ? undefined : this.hiddenLayerOfPlaced(named.kind, named.id);
+    if (hidden === undefined) return cause;
+    const known = this.toldHidden.get(cause);
+    if (known !== undefined && known.subjects.at(-1) === hidden) return known;
+    const told = { ...cause, subjects: [...cause.subjects, hidden] };
+    this.toldHidden.set(cause, told);
+    return told;
+  }
+
+  private hiddenLayerOfPlaced(kind: Subject["kind"], id: string): Subject | undefined {
+    if (kind === PLACEMENT_SUBJECT) {
+      const model = this.blockerModels.get(id);
+      return model === undefined ? undefined : this.hiddenLayerOf(model.handle.layer);
+    }
+    if (kind !== SUBJECT.trackPiece) return undefined;
+    const drawing = this.trackWorld.drawing();
+    return drawing ? this.hiddenLayerOf(drawing.placementLayer(Number(id))) : undefined;
   }
 
   private unjudgedTrackReason(block: TrackBlock): Reason | null {
@@ -22341,6 +22457,7 @@ export class Editor implements IEditor, IEditedWorld {
     { lifted, refill }: LiftedClick,
     eventTimeMs: number,
     seated: ReadonlyArray<PlacementPose>,
+    footing: ReadonlyArray<Reason>,
   ): void {
     const grouping = seated.length > 0 ? this.pinGroup(placeable.label) : null;
     const group = grouping?.groups[0] ?? null;
@@ -22371,7 +22488,8 @@ export class Editor implements IEditor, IEditedWorld {
     const applied = this.history.commit("place", requests, change, null, grouping);
     this.noteJoiningPins(applied, pinned.length);
     this.keepPlacedChain(placeable.id);
-    this.show(applied, eventTimeMs);
+    const extra = footing.length === 0 ? null : { changes: [], reasons: footing };
+    this.show(applied, eventTimeMs, undefined, undefined, extra);
   }
 
   private noteJoiningPins(edit: AppliedEdit, pins: number): ReadonlySet<PlacementRef> {
@@ -22989,6 +23107,27 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private onChosenLevel(member: SelectionMember): boolean {
+    const holds = this.levelHold();
+    if (holds === null) return true;
+    switch (member.kind) {
+      case "model":
+      case "child":
+        return member.model.onLevel(holds);
+      case "track": {
+        const track = this.trackWorld.drawing();
+        return track !== null && holds(track.pieceBottom(member.placement));
+      }
+      case "train":
+      case "vehicle":
+        return this.trainOnLevel(member.train);
+      default: {
+        const unhandled: never = member;
+        throw new Error(`unhandled selection member ${String(unhandled)}`);
+      }
+    }
+  }
+
   private memberLayer(member: SelectionMember): number | null {
     switch (member.kind) {
       case "model":
@@ -23038,6 +23177,27 @@ export class Editor implements IEditor, IEditedWorld {
           remedies: [{ code: REMEDY.unlockLayer, subjects: [] }],
         })
       : null;
+  }
+
+  private outsideFilterRefusal(): string | null {
+    const filter = this.state.selectionFilter;
+    if (filter.kinds === "everything" && filter.layer === null) return null;
+    const hit = this.clickHit;
+    const member = this.pickOnRay(this.ray, hit, false, ANY_SELECTION) ? hit.member() : null;
+    hit.clear();
+    if (member === null) return null;
+    const ownRefusal = this.selectionRefusal(member);
+    if (ownRefusal !== null) return ownRefusal;
+    const byKind = !kindsTake(filter.kinds, member.kind);
+    const memberLayer = this.memberLayer(member) ?? BASE_LAYER_ID;
+    const layer = byKind && memberLayer === filter.layer ? null : filter.layer;
+    return reasonText({
+      code: REASON.outsideSelectFilter,
+      subjects:
+        layer === null ? [] : [layerSubject(layer, this.layers.table().layer(layer)?.name ?? "")],
+      ...(byKind && { detail: SELECT_KINDS_LABEL[filter.kinds] }),
+      remedies: [{ code: REMEDY.changeSelectFilter, subjects: [] }],
+    });
   }
 
   private selectionRefusal(member: SelectionMember): string | null {
@@ -27452,7 +27612,7 @@ export class Editor implements IEditor, IEditedWorld {
       }
       const gesture = this.gesture;
       if (gesture?.kind === "train") {
-        this.aimHeldTrain({ ...gesture, reversed: !gesture.reversed });
+        this.showHeldTrain({ ...gesture, reversed: !gesture.reversed });
         return;
       }
       if (gesture && gesture.kind !== "box") {
@@ -27938,16 +28098,38 @@ export class Editor implements IEditor, IEditedWorld {
 
   private deletionChecksAwaitFacts = false;
 
-  private leavesStanding({ exempt, pieces }: GroupEdit): EditExtra | null {
+  private standingOn({ exempt, pieces }: GroupEdit): CarriedAlong {
     this.settleFacts();
     const indices = pieces.flatMap(({ index }) => index ?? []);
-    const left = this.carriedAlong.with([...exempt], indices, () => false);
-    const subjects = [
-      ...left.models.map(modelSubject),
-      ...left.pieces.map((index): Subject => ({ kind: SUBJECT.trackPiece, id: String(index) })),
-    ];
+    return this.carriedAlong.with([...exempt], indices, () => false);
+  }
+
+  private leavesStanding(edit: GroupEdit): EditExtra | null {
+    const subjects = standingSubjects(this.standingOn(edit));
     if (subjects.length === 0) return null;
     return { changes: [], reasons: [reasonFor(REASON.leftStanding, subjects)] };
+  }
+
+  private keptByLocks(edit: GroupEdit): EditExtra | null {
+    const { riders } = edit;
+    if (riders === undefined || riders === NO_RIDERS) return null;
+    const table = this.layers.table();
+    if (!table.layers.some(({ locked }) => locked)) return null;
+    const stayed = this.standingOn(edit);
+    const track = this.trackWorld.drawing();
+    const locked = new Set(
+      [
+        ...stayed.models.map((model) => model.handle.layer),
+        ...stayed.pieces.flatMap((piece) => track?.pieceLayer(piece) ?? []),
+      ].filter((layer) => table.isLocked(layer)),
+    );
+    const [only] = locked;
+    if (only === undefined) return null;
+    const named = locked.size > 1 ? [] : [layerSubject(only, table.layer(only)?.name ?? "")];
+    return {
+      changes: [],
+      reasons: [reasonFor(REASON.stayedLocked, [...standingSubjects(stayed), ...named])],
+    };
   }
 
   moveSelectionBy(dx: number, dz: number, eventTimeMs: number): void {
@@ -29266,8 +29448,18 @@ export class Editor implements IEditor, IEditedWorld {
     const turned =
       sameWay === null ? standing !== null && this.railYard.runsAgainstLine(standing) : !sameWay;
     this.update({ selectionRefusal: null });
-    this.aimHeldTrain({ kind: "train", train, reversed: turned, ndcX, ndcY, aim: OFF_THE_RAILS });
+    this.showHeldTrain({ kind: "train", train, reversed: turned, ndcX, ndcY, aim: OFF_THE_RAILS });
   }
+
+  private showHeldTrain(held: HeldTrain): void {
+    this.gesture = held;
+    this.settleOr(HELD_TRAIN, this.showHeldTrainNow);
+  }
+
+  private readonly showHeldTrainNow = (): void => {
+    const held = this.gesture;
+    if (held?.kind === "train") this.aimHeldTrain(held);
+  };
 
   private aimHeldTrain(held: HeldTrain): RailAim {
     if (
@@ -29279,13 +29471,14 @@ export class Editor implements IEditor, IEditedWorld {
       this.ray.set(this.keptAimRay);
     else this.castPointerRay(held.ndcX, held.ndcY, this.ray);
     const label = this.trainLabelOf(held.train.pose);
-    const aim = this.clearedRailAim(
-      this.railYard.aimStanding(held.train, this.ray, held.reversed, this.levelHold()),
-      label,
+    const unchecked = this.railYard.aimStanding(
       held.train,
+      this.ray,
+      held.reversed,
+      this.levelHold(),
     );
-    this.gesture = { ...held, aim };
-    const seat = railSeatOf(aim);
+    this.gesture = { ...held, aim: unchecked };
+    const seat = railSeatOf(unchecked);
     if (seat) {
       const ghost = this.railYard.ghost(seat);
       this.setGhost(ghost.instances);
@@ -29293,6 +29486,7 @@ export class Editor implements IEditor, IEditedWorld {
     } else {
       this.setGhost(null);
     }
+    const aim = this.clearedRailAim(unchecked, label, held.train);
     this.update({
       gesture: {
         kind: "train",
@@ -29309,6 +29503,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private dropTrain(held: HeldTrain, eventTimeMs: number): void {
+    this.deferredWork.delete(HELD_TRAIN);
     const aim = this.aimHeldTrain(held);
     this.endGesture();
     if (this.state.readOnly || aim.kind === "off") return;
@@ -29385,7 +29580,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.update({ gesture: { kind: "box", rule: this.boxRule, ...tallyOf(inside) } });
       return;
     }
-    if (gesture.kind === "train") this.aimHeldTrain({ ...gesture, ndcX, ndcY });
+    if (gesture.kind === "train") this.showHeldTrain({ ...gesture, ndcX, ndcY });
     if (gesture.kind !== "move") return;
     this.deferredWork.delete(SELECT_DRAG_MOVE);
     const shown = this.shownEdits;
@@ -29486,10 +29681,11 @@ export class Editor implements IEditor, IEditedWorld {
     const gesture = this.gesture;
     if (!gesture || gesture.kind === "paste") return;
     if (gesture.kind === "box") {
-      const inside = this.membersInBox(gesture, ndcX, ndcY);
+      const filteredOut: SelectionMember[] = [];
+      const inside = this.membersInBox(gesture, ndcX, ndcY, filteredOut);
       this.endGesture();
       this.select(this.boxSelection(gesture, inside));
-      this.reportLeftOut(this.lockedInBox, inside);
+      this.reportLeftOut(this.lockedInBox, inside, [], filteredOut);
       return;
     }
     if (gesture.kind === "train") {
@@ -31091,7 +31287,12 @@ export class Editor implements IEditor, IEditedWorld {
     return modelMoves || pieceMoves;
   }
 
-  private membersInBox(drag: BoxDrag, ndcX: number, ndcY: number): ReadonlyArray<SelectionMember> {
+  private membersInBox(
+    drag: BoxDrag,
+    ndcX: number,
+    ndcY: number,
+    filteredOut: SelectionMember[] | null = null,
+  ): ReadonlyArray<SelectionMember> {
     this.lockedInBox = NO_MEMBERS;
     const contains = drag.cut
       ? this.beyondCutAt(drag, ndcX, ndcY)
@@ -31103,8 +31304,10 @@ export class Editor implements IEditor, IEditedWorld {
     const locked: SelectionMember[] = [];
     const take = (member: SelectionMember): void => {
       const layer = this.memberLayer(member) ?? BASE_LAYER_ID;
-      if (layers.isHidden(layer) || !filterTakes(filter, member.kind, layer)) return;
-      if (layers.isLocked(layer)) locked.push(member);
+      if (layers.isHidden(layer)) return;
+      if (!filterTakes(filter, member.kind, layer)) {
+        if (filteredOut !== null && this.onChosenLevel(member)) filteredOut.push(member);
+      } else if (layers.isLocked(layer)) locked.push(member);
       else inside.push(member);
     };
     for (const { handle } of this.railYard.trains()) {
@@ -32465,7 +32668,7 @@ export class Editor implements IEditor, IEditedWorld {
         ? this.groupTrackBlock(placeable, pose, checked++)
         : this.trackPlacementReason(placeable, pose, exempt, skip);
       if (track !== null) {
-        const cause = this.unjudgedTrackReason(track) ?? track;
+        const cause = this.namingHiddenLayer(this.unjudgedTrackReason(track) ?? track);
         return this.refusedFor(placeable.id, pose, cause, NO_ROAD_CELLS, placeable.label);
       }
       const road = grouped
@@ -32578,7 +32781,8 @@ export class Editor implements IEditor, IEditedWorld {
       if (!blocked) continue;
       const label = this.pieceLabel(member);
       const at = { ...latticeCentre(track.pieceBox(member.piece, pose)), rot: 0 };
-      return this.refusedFor(this.pieceItem(member.piece), at, blocked, NO_ROAD_CELLS, label);
+      const cause = this.namingHiddenLayer(blocked);
+      return this.refusedFor(this.pieceItem(member.piece), at, cause, NO_ROAD_CELLS, label);
     }
     return null;
   }
@@ -32744,6 +32948,10 @@ export class Editor implements IEditor, IEditedWorld {
   ): void {
     const { modelPoses, piecePoses } = placement;
     const targets = { modelPoses, piecePoses };
+    const refusal =
+      kind === "move" && placement.refusal && !placement.waits
+        ? this.withAloneRemedy(edit, targets, placement.refusal)
+        : placement.refusal;
     if (placement.waits) {
       this.queuedGroup = {
         kind,
@@ -32763,15 +32971,10 @@ export class Editor implements IEditor, IEditedWorld {
       this.showSelection();
       return;
     }
-    if (placement.refusal) {
+    if (refusal) {
       this.showSelection();
-      if (placement.waits) this.update({ selectionRefusal: placement.refusal.reason });
-      else
-        this.refuse(
-          placement.refusal,
-          `${refused} ${placement.refusal.reason}`,
-          groupAction(kind, kitName),
-        );
+      if (placement.waits) this.update({ selectionRefusal: refusal.reason });
+      else this.refuse(refusal, `${refused} ${refusal.reason}`, groupAction(kind, kitName));
       return;
     }
     const child = this.selection.child;
@@ -32836,6 +33039,7 @@ export class Editor implements IEditor, IEditedWorld {
       ...(riders.pieces.length > 0 && { ridesAlong: new Set(riders.pieces) }),
     };
     const consists = this.ridingRequests(edit, placement);
+    const stayed = this.keptByLocks(edit);
     this.groupJoins = pins.length > 0 || this.joinsGroup(edit, modelPoses);
     const applied = this.history.commit(
       kind,
@@ -32848,7 +33052,7 @@ export class Editor implements IEditor, IEditedWorld {
       landed?.document ?? null,
     );
     const seatedPins = this.noteJoiningPins(applied, pins.length);
-    const view = this.show(applied, eventTimeMs);
+    const view = this.show(applied, eventTimeMs, undefined, undefined, stayed);
     for (const seated of seatedPins) this.groupPins.add(seated);
     const members =
       pins.length + riding.size === 0

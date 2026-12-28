@@ -89,6 +89,47 @@ async function layStraights(started: Started, z = 0): Promise<void> {
   await answered(started.editor);
 }
 
+async function editorCountingOpenEnds() {
+  const started = await editorAnsweredByMessage();
+  const plans = started.container.get(PLAN_SERVICE);
+  const listed: number[] = [];
+  const look = () => {
+    const open = plans.sandboxIssues().filter(({ rule }) => rule === "trackOpenEnd").length;
+    if (listed.at(-1) !== open) listed.push(open);
+  };
+  disposals.push(plans.subscribe(look));
+  const listedDuring = async (act: () => unknown) => {
+    listed.length = 0;
+    look();
+    await act();
+    await answered(started.editor);
+    return [...listed];
+  };
+  return { started, listedDuring };
+}
+
+it(
+  "lists only the track ends that stay open while the engine works out which ends join",
+  async () => {
+    const { started, listedDuring } = await editorCountingOpenEnds();
+    const { editor } = started;
+    const laid = await listedDuring(() => layStraights(started));
+    const undone = await listedDuring(() => editor.undo(0));
+    const redone = await listedDuring(() => editor.redo(0));
+    const { bytes } = await editor.exportWorld();
+    const other = await editorCountingOpenEnds();
+    const opened = await other.listedDuring(() => other.started.editor.importWorld(bytes));
+
+    expect({ laid, undone, redone, opened }).toEqual({
+      laid: [0, 2],
+      undone: [2, 0],
+      redone: [0, 2],
+      opened: [0, 2],
+    });
+  },
+  TIMEOUT_MS,
+);
+
 it(
   "takes a crossing off the list once undo lifts the road laid over the track",
   async () => {
@@ -600,6 +641,94 @@ it("copies a train with the track it stands on when the copy comes right after r
     atOnce: { trains: [true, true], pieces: 8 },
   });
 }, 120_000);
+
+const LOW_TUNNEL = [
+  ...[-120, 120].flatMap((z) =>
+    [-24, -48, -72].map((y) => `1 4 0 ${y} ${z} 1 0 0 0 1 0 0 0 1 3001.dat`),
+  ),
+  "1 72 0 -80 0 1 0 0 0 1 0 0 0 1 3027.dat",
+];
+const PLATFORMS = [
+  ...[-120, 120].flatMap((z) =>
+    [-24, -48].map((y) => `1 4 0 ${y} ${z} 1 0 0 0 1 0 0 0 1 3001.dat`),
+  ),
+  "1 4 0 -72 120 -1 0 0 0 1 0 0 0 -1 3039.dat",
+  "1 4 0 -72 -120 1 0 0 0 1 0 0 0 1 3039.dat",
+];
+const INTO_TUNNEL = "10014-1 Caboose would run into my-low-tunnel.ldr";
+
+async function heldTrainBeside(name: string, model: ReadonlyArray<string>): Promise<Started> {
+  const started = await editorAnsweredByMessage();
+  const { editor, backend } = started;
+  await layStraights(started);
+  const placed = await importUsersBricks(editor, name, model);
+  await placeAt(editor, backend, placed, 0, 0);
+  await answered(editor);
+  await placeAt(editor, backend, WAGON, -640, 0);
+  await answered(editor);
+  editor.chooseItem(null);
+  editor.click(0, 0, 0);
+  editor.selectDragStart(0, 0, false);
+  await answered(editor);
+  return started;
+}
+
+it(
+  "moves a dragged train along with the mouse past a model and says it would run into it",
+  async () => {
+    const { editor, backend } = await heldTrainBeside("my-low-tunnel.ldr", LOW_TUNNEL);
+    const scene: ISceneBackend = backend;
+    const ghosts = vi.spyOn(scene, "placeGhost");
+    const dragged = [];
+    for (const x of [-560, -80, 80]) {
+      backend.aim(x, 0);
+      editor.pointerMove(0, 0);
+      editor.selectDragMove(0, 0);
+      const ghost = ghosts.mock.lastCall?.[0];
+      await answered(editor);
+      const { gesture } = editor.snapshot();
+      dragged.push({ x, ghost, refusal: gesture?.kind === "train" ? gesture.refusal : undefined });
+    }
+
+    expect(dragged).toEqual([
+      { x: -560, ghost: -560, refusal: null },
+      { x: -80, ghost: -80, refusal: INTO_TUNNEL },
+      { x: 80, ghost: 80, refusal: INTO_TUNNEL },
+    ]);
+  },
+  TIMEOUT_MS,
+);
+
+it.each([
+  {
+    name: "my-low-tunnel.ldr",
+    model: LOW_TUNNEL,
+    at: -640,
+    refusal: `Can't move it there. ${INTO_TUNNEL}`,
+  },
+  { name: "my-platforms.ldr", model: PLATFORMS, at: -80, refusal: null },
+])(
+  "drops a train let go beside $name before the engine answers where the check says it may stand",
+  async ({ name, model, at, refusal }) => {
+    const { editor, backend } = await heldTrainBeside(name, model);
+    backend.aim(-80, 0);
+    editor.pointerMove(0, 0);
+    editor.selectDragMove(0, 0);
+    const waiting = editor.layoutWaiting();
+    editor.selectDragEnd(0, 0, 0);
+    await answered(editor);
+    const { gesture, selection, selectionRefusal } = editor.snapshot();
+    const box = selection?.members[0]?.box;
+
+    expect({
+      waiting,
+      gesture,
+      at: box && Math.round((box.minX + box.maxX) / 2),
+      refusal: selectionRefusal,
+    }).toEqual({ waiting: true, gesture: null, at, refusal });
+  },
+  TIMEOUT_MS,
+);
 
 it.each([
   { held: "curve", item: "track-piece:ldraw:53400" },

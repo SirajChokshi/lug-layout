@@ -4,6 +4,7 @@ import {
   RUNNING_GEAR,
   TRAIN_PLAY,
   type ITrainPlay,
+  type PlayAutopilot,
   type PlaySnapshot,
   type PlayTrainView,
 } from "@brr/client";
@@ -35,13 +36,18 @@ function train(index: number, label: string, named: boolean): PlayTrainView {
     endAhead: false,
     signal: null,
     route: -1,
+    autopilot: "off",
     routes: [],
     xLdu: 0,
     zLdu: 0,
   };
 }
 
-function heldRowText(holder: PlayTrainView, targetLduPerS = 80): string {
+function heldRowText(
+  holder: PlayTrainView,
+  targetLduPerS = 80,
+  autopilot: PlayAutopilot = "off",
+): string {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -54,6 +60,7 @@ function heldRowText(holder: PlayTrainView, targetLduPerS = 80): string {
   const held: PlayTrainView = {
     ...train(0, "my-log-train.ldr", false),
     targetLduPerS,
+    autopilot,
     heldBy: holder.label,
     heldByTrain: holder.index,
   };
@@ -144,6 +151,12 @@ it("says a train nobody asked to move is stopped, though another train stands ju
   expect(heldRowText(train(0, "Ore Runner", true), 0)).toBe("stopped");
 });
 
+it("says an autopiloted train is held by the train ahead, or waits at its station", () => {
+  const ahead = train(1, "Ore Runner", true);
+  expect(heldRowText(ahead, 0, "running")).toBe("held by Ore Runner");
+  expect(heldRowText(ahead, 0, "dwelling")).toBe("stopped at the station");
+});
+
 it("keeps Stop and the throttle focusable at their limits, speaks the throttle in the speedometer's units and never announces the changing speed", () => {
   const container = new Container();
   container.load(
@@ -154,7 +167,7 @@ it("keeps Stop and the throttle focusable at their limits, speaks the throttle i
     }),
   );
   const real = container.get(TRAIN_PLAY);
-  const at = (targetLduPerS: number, speedLduPerS: number) => {
+  const at = (targetLduPerS: number, speedLduPerS: number, autopilot: PlayAutopilot = "off") => {
     const snapshot: PlaySnapshot = {
       ...real.snapshot(),
       status: "running",
@@ -163,6 +176,7 @@ it("keeps Stop and the throttle focusable at their limits, speaks the throttle i
       maxSpeedLduPerS: 400,
       targetLduPerS,
       speedLduPerS,
+      autopilot,
       direction: 1,
     };
     const play: ITrainPlay = Object.create(real);
@@ -178,12 +192,17 @@ it("keeps Stop and the throttle focusable at their limits, speaks the throttle i
     return { offButStaying, spoken, throttle };
   };
 
-  expect({ stopped: at(0, 0), flatOut: at(400, 212) }).toEqual({
+  expect({
+    stopped: at(0, 0),
+    flatOut: at(400, 212),
+    selfDriving: at(0, 150, "running"),
+  }).toEqual({
     stopped: { offButStaying: ["Stop (Space)"], spoken: ["stopped"], throttle: "stopped" },
     flatOut: {
       offButStaying: ["Throttle forward"],
       spoken: ["forward"],
       throttle: "20.0 studs/s forward",
     },
+    selfDriving: { offButStaying: [], spoken: ["forward"], throttle: "stopped" },
   });
 });

@@ -45,6 +45,7 @@ import {
 } from "@brr/domain";
 import { PART_SUBJECT, type Reason, type Subject } from "@brr/schema/outcome";
 import {
+  planeHypot,
   HALF_TURN_16,
   STUD_LDU,
   ZETA16_ORDER,
@@ -184,9 +185,14 @@ interface CarriedEnds {
   readonly exitArc: number;
 }
 
-interface Lead {
+export interface Lead {
   readonly start: Pose16;
   readonly moves: ReadonlyArray<TrackMove>;
+}
+
+interface RunBack extends Lead {
+  readonly laid: ReadonlyArray<TrackMove>;
+  readonly blocker: number;
 }
 
 interface Crossed {
@@ -406,6 +412,41 @@ function headsAlong(from: Pose16, to: Pose16, tangent: number): boolean {
   return (b.x - a.x) * Math.cos(tangent) + (b.z - a.z) * Math.sin(tangent) >= 0;
 }
 
+export function poseGapLdu(from: Pose16, to: Pose16): number {
+  const a = poseLdu(from);
+  const b = poseLdu(to);
+  return planeHypot(b.x - a.x, b.z - a.z);
+}
+
+function reversedMove(outlines: KitOutlines, move: TrackMove): TrackMove | null {
+  for (const frame of outlines.frames) {
+    if (normalizeHeading16(frame.turn + move.turn) === 0) return frame.move;
+  }
+  return null;
+}
+
+export function runBack(
+  router: StrokeRouter,
+  onto: Pose16,
+  back: StrokePath,
+  site: StrokeSite,
+): RunBack | null {
+  const { moves, blocker } = router.follow(onto, back, site, null);
+  let end = onto;
+  for (const move of moves) end = advance(end, move);
+  const forward: TrackMove[] = [];
+  for (let i = moves.length - 1; i >= 0; i--) {
+    const move = moves[i];
+    const mirrored = move ? reversedMove(router.outlines, move) : null;
+    if (!mirrored) return null;
+    forward.push(mirrored);
+  }
+  const start = flipped(end);
+  return posesJoin16(layMoves(start, forward).end, onto)
+    ? { start, moves: forward, laid: moves, blocker }
+    : null;
+}
+
 function sameMoves(a: ReadonlyArray<TrackMove>, b: ReadonlyArray<TrackMove>): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
@@ -467,7 +508,31 @@ function bounded<V>(cache: Map<string, V>, key: string, value: V): V {
   return value;
 }
 
+export class HeldRun {
+  private readonly run: { -readonly [Key in keyof FollowedRun]: FollowedRun[Key] } = {
+    moves: NO_MOVES,
+    progressLdu: new Float64Array(0),
+    blocked: null,
+    blocker: NO_OBSTACLE,
+    joined: false,
+  };
+
+  hold({ moves, progressLdu, blocked, blocker, joined }: FollowedRun): FollowedRun {
+    const { run } = this;
+    if (run.progressLdu.length !== progressLdu.length) {
+      run.progressLdu = new Float64Array(progressLdu.length);
+    }
+    run.progressLdu.set(progressLdu);
+    run.moves = moves;
+    run.blocked = blocked;
+    run.blocker = blocker;
+    run.joined = joined;
+    return run;
+  }
+}
+
 export class SmartRun {
+  private readonly heldSegment = new HeldRun();
   private readonly query = new Float64Array(PROJECTION_QUERY_FLOATS);
   private readonly projection = new Float64Array(PROJECTION_FLOATS);
   private readonly leads = new Map<string, TrackRun | null>();
@@ -602,7 +667,7 @@ export class SmartRun {
         fromArc = extended.arc;
         stroke = start.strokeMovedBy(-extended.offCentre.x, -extended.offCentre.z);
         const site: StrokeSite = { clearance, support, startOwner: owner };
-        segment = this.router.follow(anchor, stroke, site, goal, fromArc);
+        segment = this.heldSegment.hold(this.router.follow(anchor, stroke, site, goal, fromArc));
         blocked = this.liftedBlocker(field, segment, base, replaces);
       }
       const leaving = fixed ? null : left;
@@ -678,7 +743,7 @@ export class SmartRun {
         fromArc = crossed.exitArc;
         kind = null;
         const site: StrokeSite = { clearance, support, startOwner: owner };
-        segment = this.router.follow(anchor, stroke, site, goal, fromArc);
+        segment = this.heldSegment.hold(this.router.follow(anchor, stroke, site, goal, fromArc));
         blocked = this.liftedBlocker(field, segment, base, replaces);
       }
       const aim = this.aimOf(goal, stroke);
@@ -1472,35 +1537,10 @@ export class SmartRun {
     ends: CarriedEnds,
     owner: number,
     stroke: StrokePath,
-    field: DragField,
+    { clearance, support }: DragField,
   ): Lead | null {
-    const { clearance, support } = field;
-    const back = this.router.follow(
-      ends.entryPose,
-      stroke.reversedUntil(ends.entryArc),
-      { clearance, support, startOwner: owner },
-      null,
-    );
-    let end = ends.entryPose;
-    for (const move of back.moves) end = advance(end, move);
-    const forward: TrackMove[] = [];
-    for (let i = back.moves.length - 1; i >= 0; i--) {
-      const move = back.moves[i];
-      const mirrored = move ? this.reversedMove(move) : null;
-      if (!mirrored) return null;
-      forward.push(mirrored);
-    }
-    const start = flipped(end);
-    return posesJoin16(layMoves(start, forward).end, ends.entryPose)
-      ? { start, moves: forward }
-      : null;
-  }
-
-  private reversedMove(move: TrackMove): TrackMove | null {
-    for (const frame of this.outlines.frames) {
-      if (normalizeHeading16(frame.turn + move.turn) === 0) return frame.move;
-    }
-    return null;
+    const site: StrokeSite = { clearance, support, startOwner: owner };
+    return runBack(this.router, ends.entryPose, stroke.reversedUntil(ends.entryArc), site);
   }
 
   private addMoves(

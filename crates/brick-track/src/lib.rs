@@ -9,6 +9,7 @@ pub mod clearance;
 #[cfg(feature = "facts")]
 mod closed_sides;
 pub mod descent;
+pub mod drawn_join;
 pub mod held_models;
 pub mod insertion;
 pub mod join_targets;

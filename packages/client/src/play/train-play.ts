@@ -1,7 +1,6 @@
 import {
-  RAIL_SPOT_FLOATS,
+  RAIL_AIM_FLOATS,
   rigidLift,
-  SPOT_DISTANCE,
   SPOT_EDGE,
   SPOT_OFFSET,
   type ConsistHandle,
@@ -165,6 +164,7 @@ export interface PlayTrainView {
   readonly zLdu: number;
   readonly route: number;
   readonly routes: ReadonlyArray<PlayRouteView>;
+  readonly autopilot: PlayAutopilot;
   readonly active?: boolean;
   readonly uncoupleAfter?: ReadonlyArray<number>;
   readonly coupleWith?: number | null;
@@ -273,6 +273,10 @@ export function playing(status: PlayStatus): boolean {
   return status === "loading" || status === "running";
 }
 
+export function underWay(run: Pick<PlayTrainView, "targetLduPerS" | "autopilot">): boolean {
+  return run.targetLduPerS !== 0 || run.autopilot !== "off";
+}
+
 export function inPlay(status: PlayStatus): boolean {
   return status !== "idle";
 }
@@ -285,6 +289,11 @@ const MISSING_REASON: Readonly<Record<PlayMissing, ReasonCode>> = {
 const ROUTE_AUTOPILOT_RUNNING = 5;
 const ROUTE_AUTOPILOT_DWELLING = 6;
 const ROUTE_AUTOPILOT_TURNING = 8;
+const AUTOPILOTS: ReadonlyMap<number, PlayAutopilot> = new Map([
+  [ROUTE_AUTOPILOT_RUNNING, "running"],
+  [ROUTE_AUTOPILOT_DWELLING, "dwelling"],
+  [ROUTE_AUTOPILOT_TURNING, "turning"],
+]);
 const STATION_PICK_RADIUS_LDU = 40;
 const STATION_DWELL_TICKS = 180;
 const STATION_SIDE_LDU = 20;
@@ -504,7 +513,7 @@ export class TrainPlay implements ITrainPlay {
   private readonly riding = new RidingCamera();
   private readonly framing = new TrainFraming();
   private readonly headPoint = new Float64Array(2);
-  private readonly spot = new Float64Array(RAIL_SPOT_FLOATS);
+  private readonly spot = new Float64Array(RAIL_AIM_FLOATS);
   private followedStations: ReadonlyArray<StationRecordV1> | null = null;
   private followedSignals: ReadonlyArray<SignalRecordV1> | null = null;
   private signalModels: ReadonlyArray<SignalModel> = [];
@@ -1028,11 +1037,17 @@ export class TrainPlay implements ITrainPlay {
   setAutopilot(on: boolean): void {
     const train = this.running[this.state.driven];
     if (this.state.status !== "running" || !train || this.state.derailSpeedLduPerS > 0) return;
-    void this.sim.command({ kind: "autopilot", train: this.state.driven, on }).then((accepted) => {
-      if (!accepted) return;
-      train.targetLduPerS = 0;
-      this.update({ autopilot: on ? "running" : "off", targetLduPerS: 0, notice: null });
-    });
+    if (!on) {
+      this.drive(0);
+      return;
+    }
+    void this.sim
+      .command({ kind: "autopilot", train: this.state.driven, on: true })
+      .then((accepted) => {
+        if (!accepted) return;
+        train.targetLduPerS = 0;
+        this.update({ autopilot: "running", targetLduPerS: 0, notice: null });
+      });
   }
 
   setMarkingStations(on: boolean): void {
@@ -1085,8 +1100,9 @@ export class TrainPlay implements ITrainPlay {
       rails.pointAt(head.edge, head.offsetLdu, this.headPoint);
       const x = this.headPoint[0] ?? 0;
       const z = this.headPoint[1] ?? 0;
+      const y = rails.railHeight(head.edge, head.offsetLdu);
       const side = station.stopSide === "left" ? 1 : station.stopSide === "right" ? -1 : 0;
-      if (side === 0) return { index, id: station.id, gone: false, x, y: rails.railTopY, z };
+      if (side === 0) return { index, id: station.id, gone: false, x, y, z };
       const length = rails.network.edgeLength(head.edge);
       const ahead = Math.min(head.offsetLdu + 1, length);
       const behind = Math.max(head.offsetLdu - 1, 0);
@@ -1104,7 +1120,7 @@ export class TrainPlay implements ITrainPlay {
         id: station.id,
         gone: false,
         x: x + nx * side * STATION_SIDE_LDU,
-        y: rails.railTopY,
+        y,
         z: z + nz * side * STATION_SIDE_LDU,
       };
     });
@@ -1177,10 +1193,9 @@ export class TrainPlay implements ITrainPlay {
     return edge & ~1;
   }
 
-  private toggleStation(x: number, z: number): boolean {
-    const rails = this.rails;
-    if (!rails || !rails.network.nearest(x, z, this.spot)) return false;
-    if ((this.spot[SPOT_DISTANCE] ?? Number.POSITIVE_INFINITY) > STATION_PICK_RADIUS_LDU) {
+  private toggleStation(rails: RailTrack): boolean {
+    const { network, railTopY } = rails;
+    if (!network.nearestUnderRay(this.ray, railTopY, STATION_PICK_RADIUS_LDU, this.spot)) {
       return false;
     }
     const picked = this.spot[SPOT_EDGE] ?? 0;
@@ -1267,7 +1282,7 @@ export class TrainPlay implements ITrainPlay {
   toggleRun(): void {
     const train = this.running[this.state.driven];
     if (this.state.status !== "running" || !train) return;
-    this.drive(this.state.targetLduPerS !== 0 ? 0 : train.resumeLduPerS);
+    this.drive(underWay(this.state) ? 0 : train.resumeLduPerS);
   }
 
   throwSwitch(index: number): void {
@@ -1602,12 +1617,7 @@ export class TrainPlay implements ITrainPlay {
       }
     }
     if (this.state.markingStations) {
-      const directionY = this.ray[4] ?? 0;
-      if (directionY >= 0) return false;
-      const t = (rails.railTopY - (this.ray[1] ?? 0)) / directionY;
-      const x = (this.ray[0] ?? 0) + (this.ray[3] ?? 0) * t;
-      const z = (this.ray[2] ?? 0) + (this.ray[5] ?? 0) * t;
-      return this.toggleStation(x, z);
+      return this.toggleStation(rails);
     }
     const hit = this.trainUnderRay(rails.railTopY);
     const site = this.switchUnderRay(rails, hit.distance);
@@ -1715,6 +1725,7 @@ export class TrainPlay implements ITrainPlay {
         zLdu: this.trainZ(data, layout, train),
         route: data[layout.trainRouteStart + t] ?? MANUAL_ROUTE,
         routes: train.routes,
+        autopilot: AUTOPILOTS.get(data[layout.routeStateStart + t] ?? 0) ?? "off",
         active: train.active !== false,
         uncoupleAfter: uncouplePoints(train),
         coupleWith: heldTrain(data[layout.trainCouplingStart + t]),
@@ -1727,19 +1738,10 @@ export class TrainPlay implements ITrainPlay {
       ? this.switchViews(states, data, layout)
       : this.state.switches;
     const driven = trains[this.state.driven];
-    const route = data[layout.routeStateStart + this.state.driven] ?? 0;
-    const autopilot: PlayAutopilot =
-      route === ROUTE_AUTOPILOT_RUNNING
-        ? "running"
-        : route === ROUTE_AUTOPILOT_DWELLING
-          ? "dwelling"
-          : route === ROUTE_AUTOPILOT_TURNING
-            ? "turning"
-            : "off";
     const previousLock = this.lockNotice;
     this.lockNotice = switches[this.refusedSwitch]?.lock?.notice ?? null;
     this.update({
-      autopilot,
+      autopilot: driven?.autopilot ?? "off",
       ...(this.state.notice === previousLock && this.lockNotice !== previousLock
         ? { notice: this.lockNotice }
         : {}),

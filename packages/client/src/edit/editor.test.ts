@@ -51481,6 +51481,126 @@ it("turns the user's caboose round right after it's uncoupled from the user's wa
   });
 }, 120_000);
 
+const CABOOSE_LDU = 2 * MY_CABOOSE_HALF_LDU;
+const INTO_THE_CURVES_LDU = 1400;
+const AHEAD_OF_THE_FRONT_CAR_LDU = 150;
+
+async function threeCaboosesInCurves(sim: InThreadSim) {
+  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    bound.rebind(SIM_CLIENT).toConstantValue(sim);
+  });
+  const { editor, backend, container } = started;
+  const caboose = await importUserFile(editor, MY_BLUE_CABOOSE_FILE, await myBlueCaboose());
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [32 * STUD, 0]);
+  for (let curve = 0; curve < 8; curve++) editor.extendTrack("left", 0);
+  editor.dropTrackEnd();
+  for (const car of [0, 1, 2]) {
+    await placer(editor, backend)(caboose, 5 * STUD - car * (CABOOSE_LDU - STUD), 0);
+  }
+  editor.chooseItem(null);
+  const yard = container.get(RAIL_YARD);
+  const walker = railWalker(container);
+  const onTheRails = (behindTheFrontLdu: number) => {
+    const [train] = yard.trains();
+    const head = train ? yard.seatOf(train.handle)?.head : undefined;
+    if (!head) throw new Error("the train isn't standing");
+    const { network, spot } = walker;
+    const far = behindTheFrontLdu + INTO_THE_CURVES_LDU;
+    network.advance(head.edge, head.offsetLdu, INTO_THE_CURVES_LDU, spot);
+    const point = pointBehind(walker, spot[SPOT_EDGE] ?? NO_EDGE, spot[SPOT_OFFSET] ?? 0, far);
+    if (!point) throw new Error("the rails end behind the train");
+    return point;
+  };
+  const middle = 1.5 * CABOOSE_LDU;
+  const from = onTheRails(middle);
+  const to = onTheRails(middle - INTO_THE_CURVES_LDU);
+  dragTrain(editor, backend, { x: from.xLdu, z: from.zLdu }, { x: to.xLdu, z: to.zLdu }, "drop");
+  const onCar = (car: GroundSpot, act: () => void) => () => {
+    selectAt(editor, backend, car.xLdu, car.zLdu);
+    editor.click(0, 0, 0);
+    act();
+    return editor.snapshot().selectionRefusal;
+  };
+  const frontCar = onTheRails(CABOOSE_LDU / 2);
+  const middleCar = onTheRails(middle);
+  const joints = [CABOOSE_LDU, 2 * CABOOSE_LDU].map(onTheRails);
+  expect({
+    coupled: trainLabels(editor),
+    onCurves: joints.map(({ zLdu }) => zLdu < -STUD),
+  }).toEqual({ coupled: [`${MY_BLUE_CABOOSE_FILE} + 2`], onCurves: [true, true] });
+  return {
+    ...started,
+    caboose,
+    middleCar,
+    aheadOfTheFront: onTheRails(-AHEAD_OF_THE_FRONT_CAR_LDU),
+    uncoupleTheFront: onCar(frontCar, () => uncoupleBehindSelected(editor)),
+    uncoupleTheMiddle: onCar(middleCar, () => uncoupleBehindSelected(editor)),
+    turnTheMiddle: onCar(middleCar, () => editor.rotate(0)),
+  };
+}
+
+it("takes a train of the user's cabooses standing in curves apart car by car, turns the middle car where it stands, and couples another in front of the front one, but never where the middle one stands", async () => {
+  const scene = await threeCaboosesInCurves(new InThreadSim());
+  const { editor, backend } = scene;
+  const refusals = [scene.uncoupleTheFront(), scene.uncoupleTheMiddle(), scene.turnTheMiddle()];
+  const { undo } = editor.snapshot().history;
+  const apart = trainLabels(editor);
+  const held = (spot: GroundSpot) => {
+    backend.aim(spot.xLdu, spot.zLdu);
+    editor.pointerMove(0, 0);
+    const hover = editor.snapshot().hover;
+    return { couples: hover?.couples?.end ?? null, refusal: hover?.refusal ?? null };
+  };
+  await chosen(editor, scene.caboose);
+
+  expect({ refusals, undo, apart }).toEqual({
+    refusals: [null, null, null],
+    undo: "rotate",
+    apart: [MY_BLUE_CABOOSE_FILE, MY_BLUE_CABOOSE_FILE, MY_BLUE_CABOOSE_FILE],
+  });
+  expect(held(scene.middleCar)).toEqual({
+    couples: null,
+    refusal: `${MY_BLUE_CABOOSE_FILE} + 1 would reach track that ${MY_BLUE_CABOOSE_FILE} already stands on.`,
+  });
+  expect(held(scene.aheadOfTheFront)).toEqual({ couples: "front", refusal: null });
+  editor.click(0, 0, 0);
+  expect(trainLabels(editor)).toEqual([
+    `${MY_BLUE_CABOOSE_FILE} + 1`,
+    MY_BLUE_CABOOSE_FILE,
+    MY_BLUE_CABOOSE_FILE,
+  ]);
+}, 120_000);
+
+it("starts Play with the user's cabooses uncoupled where they stand in curves, and drives the front one away from the others", async () => {
+  const sim = new InThreadSim();
+  const scene = await threeCaboosesInCurves(sim);
+  const { editor, container, frame } = scene;
+  scene.uncoupleTheFront();
+  scene.uncoupleTheMiddle();
+  await clearanceSettled(editor, frame);
+  const play = container.get(TRAIN_PLAY);
+  await play.start();
+  const { status, error, trains } = play.snapshot();
+  expect({ status, error, trains: trains.length }).toEqual({
+    status: "running",
+    error: null,
+    trains: 3,
+  });
+  play.drive(TRAIN_SPEED_LDU_PER_S);
+  sim.advance(RUN_TICKS);
+  play.chooseDriven(0);
+  const moved = play.snapshot().trains.map(({ xLdu, zLdu }, train) => {
+    const from = trains[train];
+    return xLdu !== from?.xLdu || zLdu !== from.zLdu;
+  });
+  expect(moved).toEqual([true, false, false]);
+}, 120_000);
+
 it("names the user's caboose when it's taken out from between the user's flatbed and the user's wagons, in what it says and in the Undo title", async () => {
   const { editor, backend, container } = await myRunWithAWideCurveUnder(
     await myCabooseThenFlatbedAhead(),
@@ -62256,6 +62376,62 @@ it("stops a running train before a user's own tunnel too low for it, naming the 
   expect(Math.abs(throughTall?.xLdu ?? 0)).toBeGreaterThan(TUNNEL_ALONG_LDU);
 }, 240_000);
 
+const ON_AUTOPILOT_TICKS = 60;
+const BRAKED_TO_A_STAND_TICKS = 120;
+
+it("stops an autopiloted train when Space is pressed or autopilot is turned off, and turns autopilot off where the user's own low tunnel stops it", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, frame, container, catalog } = await startEditor(
+    [CABOOSE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(SIM_CLIENT).toConstantValue(sim);
+    },
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, CABOOSE);
+  const low = await importUserFile(editor, "my-low-tunnel.ldr", tunnelFile("my-low-tunnel.ldr", 3));
+  await settledPlacer(editor, backend)(CABOOSE, 0, 0);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  const after = async (act: () => void, ticks: number) => {
+    act();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    sim.advance(ticks);
+    play.chooseDriven(0);
+    const { autopilot, speedLduPerS, trains } = play.snapshot();
+    return { autopilot, moving: speedLduPerS > 0, blockedBy: trains[0]?.blockedBy };
+  };
+  const selfDriving = { autopilot: "running", moving: true, blockedBy: null };
+  const stopped = { autopilot: "off", moving: false, blockedBy: null };
+
+  await play.start();
+  const runs = [
+    await after(() => play.setAutopilot(true), ON_AUTOPILOT_TICKS),
+    await after(() => play.toggleRun(), BRAKED_TO_A_STAND_TICKS),
+    await after(() => play.setAutopilot(true), ON_AUTOPILOT_TICKS),
+    await after(() => play.setAutopilot(false), BRAKED_TO_A_STAND_TICKS),
+  ];
+  play.stop();
+  for (const x of [-TUNNEL_ALONG_LDU, TUNNEL_ALONG_LDU]) {
+    await heldAlongTrack(editor, backend, frame, low, x, 0);
+    editor.click(0, 0, 0);
+  }
+  editor.chooseItem(null);
+  await play.start();
+  const atTheTunnel = await after(() => play.setAutopilot(true), THROUGH_TUNNEL_TICKS);
+  play.stop();
+
+  expect(runs).toEqual([selfDriving, stopped, selfDriving, stopped]);
+  expect(atTheTunnel).toEqual({ ...stopped, blockedBy: "my-low-tunnel.ldr" });
+}, 240_000);
+
 it("stops a train driven again into the user's own low tunnel it already stands at, naming the tunnel and closing the throttle each time, and lets it back away", async () => {
   const sim = new InThreadSim();
   const { editor, backend, frame, container, catalog } = await startEditor(
@@ -62357,6 +62533,62 @@ it("keeps the zoom a builder took in Play when they click the train they already
     other: { driven: 1, distance: framed },
   });
 }, 240_000);
+
+const SEEN_FROM_THE_SIDE_LDU = 400;
+const ROUTE_LINE_STEP_LDU = (RAMP_PLATES_A_STEP * PLATE_LDU) / 4;
+
+it("marks a station where the pointer meets raised track seen from the side, stands its marker on the rails there, and draws a train's route up the ramp instead of in steps", async () => {
+  const { editor, backend, container, catalog } = await startEditor(
+    [CABOOSE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(new InThreadSim()),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.setTrackBuildPiers(false);
+  dragTrack(editor, backend, [-64 * STUD, 0], [-16 * STUD, 0]);
+  editor.setTrackRampPlates(RAMP_PLATES_A_STEP);
+  editor.raiseTrack(RAMP_TOP_PLATES);
+  dragTrack(editor, backend, [-16 * STUD, 0], [96 * STUD, 0]);
+  editor.dropTrackEnd();
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, CABOOSE);
+  await placer(editor, backend)(CABOOSE, -40 * STUD, 0);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  const railTopY = container.get(RAIL_YARD).rails()?.railTopY ?? Number.NaN;
+  const marked = (xStuds: number, liftLdu: number) => {
+    const y = railTopY + liftLdu + SEEN_FROM_THE_SIDE_LDU;
+    vi.spyOn(backend, "rayThrough").mockImplementationOnce((_ndcX, _ndcY, out) =>
+      out.set([xStuds * STUD, y, SEEN_FROM_THE_SIDE_LDU, 0, -1, -1]),
+    );
+    if (!play.click(0, 0)) return null;
+    const station = play.snapshot().stations.at(-1);
+    return station && [station.x / STUD, station.y - railTopY];
+  };
+  const onTheRamp = [8, 3 * PLATE_LDU] as const;
+  const onTop = [72, RAMP_TOP_PLATES * PLATE_LDU] as const;
+
+  await play.start();
+  play.setMarkingStations(true);
+  const stations = [marked(...onTheRamp), marked(...onTop)];
+  play.setMarkingStations(false);
+  play.route(0, 0);
+  await vi.waitFor(() => expect(play.snapshot().trains[0]?.route).toBe(0));
+  const lines = play.routeLines();
+  const lifts: number[] = [];
+  vi.spyOn(backend, "projectToNdc").mockImplementation((_x, y) => lifts.push(y - railTopY));
+  play.projectRouteLines(new Float64Array(lines.points * 3));
+  play.stop();
+
+  expect(stations).toEqual([onTheRamp, onTop]);
+  expect([...new Set(lifts.map(Math.round))].toSorted((a, b) => a - b)).toEqual(
+    Array.from(
+      { length: (RAMP_TOP_PLATES * PLATE_LDU) / ROUTE_LINE_STEP_LDU + 1 },
+      (_, step) => step * ROUTE_LINE_STEP_LDU,
+    ),
+  );
+}, 120_000);
 
 const CANTILEVER_COLUMN_BRICKS = 3;
 const CANTILEVER_ARM_PLATES = 13;
@@ -62509,6 +62741,61 @@ it("closes an oval drawn in one stroke around a builder's own cottage, every end
   expect(editor.dump().laidTrack.length).toBeGreaterThan(16);
   expect(editor.dump().placements.refId).toHaveLength(placed);
 }, 180_000);
+
+function strokeQuarterTurn(centreX: number, centreZ: number, from: number) {
+  return Array.from({ length: ARC_POINTS + 1 }, (_, k): readonly [number, number] => {
+    const angle = from + (Math.PI * k) / (2 * ARC_POINTS);
+    return [
+      Math.round(centreX + LOOP_RADIUS_LDU * Math.cos(angle)),
+      Math.round(centreZ + LOOP_RADIUS_LDU * Math.sin(angle)),
+    ];
+  });
+}
+
+function roundedStrokeAround(
+  halfX: number,
+  halfZ: number,
+): ReadonlyArray<readonly [number, number]> {
+  const [edgeX, edgeZ] = [halfX - LOOP_RADIUS_LDU, halfZ - LOOP_RADIUS_LDU];
+  const down = (x: number, from: number, to: number) =>
+    strokeLine(from, to, x).map(([z, at]): readonly [number, number] => [at, z]);
+  return [
+    ...strokeLine(0, edgeX, -halfZ),
+    ...strokeQuarterTurn(edgeX, -edgeZ, -Math.PI / 2).slice(1),
+    ...down(halfX, -edgeZ, edgeZ).slice(1),
+    ...strokeQuarterTurn(edgeX, edgeZ, 0).slice(1),
+    ...strokeLine(edgeX, -edgeX, halfZ).slice(1),
+    ...strokeQuarterTurn(-edgeX, edgeZ, Math.PI / 2).slice(1),
+    ...down(-halfX, edgeZ, -edgeZ).slice(1),
+    ...strokeQuarterTurn(-edgeX, -edgeZ, Math.PI).slice(1),
+    ...strokeLine(-edgeX, 0, -halfZ).slice(1),
+  ];
+}
+
+it.each([
+  { halfX: 63, halfZ: 57 },
+  { halfX: 75, halfZ: 49 },
+])(
+  "closes a loop drawn in one stroke around a builder's own cottage, $halfX studs to either side of it and $halfZ in front and behind, though no whole number of straights fits, and leaves the cottage alone",
+  async ({ halfX, halfZ }) => {
+    const { editor, backend } = await startImportingEditor();
+    await editor.importModelFile({
+      name: "my-cottage.ldr",
+      bytes: new TextEncoder().encode(MY_COTTAGE),
+    });
+    const cottage = editor.snapshot().modelImport?.item ?? "";
+    await placer(editor, backend)(cottage, 0, 0);
+    const placed = editor.dump().placements.refId.length;
+    editor.chooseItem(TRACK_ITEM_ID);
+    strokeTrack(editor, backend, roundedStrokeAround(halfX * STUD, halfZ * STUD));
+
+    expect(editor.snapshot().track?.lastCommit).toBe("joined");
+    expect(editor.dump().trackEnds).toEqual([]);
+    expect(editor.dump().laidTrack.length).toBeGreaterThan(16);
+    expect(editor.dump().placements.refId).toHaveLength(placed);
+  },
+  180_000,
+);
 
 async function rampedLoop(sim: InThreadSim) {
   const started = await startEditor(

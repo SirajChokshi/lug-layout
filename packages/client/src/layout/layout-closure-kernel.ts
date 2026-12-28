@@ -27,8 +27,9 @@ interface Steps {
   } | null;
   run: ReadonlyArray<number>;
   blocker: number;
-  finished: boolean;
+  finished: KernelClosureStatus | null;
   readonly key: string;
+  readonly world: string;
   readonly clearance: number;
   readonly tops: number;
 }
@@ -41,6 +42,7 @@ interface ClearanceState {
 
 const NO_RUN: ReadonlyArray<number> = [];
 const PARKED_JOBS = 8;
+const SOLVED_JOBS = 16;
 const CLEARANCE_HISTORY = 4096;
 const FINISHED: ReadonlySet<KernelClosureStatus> = new Set(["exact", "blocked", "limit"]);
 
@@ -52,6 +54,7 @@ export class LayoutClosureKernel implements ClosureKernel {
   private clearanceHistoryLimit = CLEARANCE_HISTORY;
   private readonly jobs = new Map<number, Steps>();
   private readonly parked = new Map<string, number>();
+  private readonly solved = new Map<string, number>();
   private run: ReadonlyArray<number> = NO_RUN;
   private blocker = 0;
   private readonly advanceCall = { op: "advance" as const, job: 0, budget: 0 };
@@ -274,6 +277,9 @@ export class LayoutClosureKernel implements ClosureKernel {
       this.parked.delete(key);
       return parked;
     }
+    const world = this.world();
+    const solved = this.solved.get(world + key);
+    if (solved !== undefined) return solved;
     this.track.sync();
     const job = this.track.claimId();
     this.jobs.set(job, {
@@ -285,8 +291,9 @@ export class LayoutClosureKernel implements ClosureKernel {
       buffered: null,
       run: NO_RUN,
       blocker: 0,
-      finished: false,
+      finished: null,
       key,
+      world,
       clearance: begin.clearance,
       tops: begin.studlessTops,
     });
@@ -297,6 +304,11 @@ export class LayoutClosureKernel implements ClosureKernel {
   closureAdvance(job: number, budget: number, query: Int32Array): KernelClosureStatus {
     const steps = this.jobs.get(job);
     if (!steps) throw new RangeError(`closure job ${job} isn't running`);
+    if (steps.finished !== null) {
+      this.run = steps.run;
+      this.blocker = steps.blocker;
+      return steps.finished;
+    }
     if (steps.status === null && !steps.inFlight) {
       steps.inFlight = true;
       this.track.sync();
@@ -308,7 +320,7 @@ export class LayoutClosureKernel implements ClosureKernel {
     const status = steps.status;
     if (status === null) throw LAYOUT_PENDING;
     if (status !== "support" && status !== "clearing") steps.status = null;
-    steps.finished = FINISHED.has(status);
+    if (FINISHED.has(status)) steps.finished = status;
     query.set(steps.query);
     if (steps.buffered) query[SUPPORT_QUERY_WORK_LEFT] = budget;
     this.run = steps.run;
@@ -378,7 +390,11 @@ export class LayoutClosureKernel implements ClosureKernel {
       return;
     }
     const steps = this.jobs.get(job);
-    if (steps && !steps.finished && (steps.inFlight || steps.status !== null)) {
+    if (steps && steps.finished !== null) {
+      this.keepSolved(job, steps);
+      return;
+    }
+    if (steps && (steps.inFlight || steps.status !== null)) {
       this.parked.set(steps.key, job);
       for (const [key, oldest] of this.parked) {
         if (this.parked.size <= PARKED_JOBS) break;
@@ -388,6 +404,26 @@ export class LayoutClosureKernel implements ClosureKernel {
       return;
     }
     this.dropJob(job);
+  }
+
+  private keepSolved(job: number, steps: Steps): void {
+    const key = steps.world + steps.key;
+    if (this.solved.get(key) === job) return;
+    this.link.closure({ op: "drop", job });
+    if (steps.world !== this.world() || this.solved.has(key)) {
+      this.jobs.delete(job);
+      return;
+    }
+    this.solved.set(key, job);
+    for (const [oldest, spent] of this.solved) {
+      if (this.solved.size <= SOLVED_JOBS) break;
+      this.solved.delete(oldest);
+      this.jobs.delete(spent);
+    }
+  }
+
+  private world(): string {
+    return `${this.link.generation}.${this.link.generationB} `;
   }
 
   private dropJob(job: number): void {

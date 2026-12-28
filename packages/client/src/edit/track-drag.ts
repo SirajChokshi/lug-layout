@@ -30,8 +30,12 @@ import {
   planeHypotInto,
 } from "@brr/math";
 import {
+  HeldRun,
   NO_FIT_MISS,
   NO_REPLACEMENTS,
+  poseGapLdu,
+  runBack,
+  type Lead,
   type NoFit,
   type Replacements,
   type SideMiss,
@@ -174,8 +178,17 @@ export interface DragTargetView {
   readonly joins: boolean;
 }
 
+export interface EnteredEnd {
+  readonly end: number;
+  readonly arcLdu: number;
+}
+
 export interface DragEnds {
   near(xLdu: number, zLdu: number, except: number | null): number | null;
+  entered(stroke: StrokePath, except: number | null): EnteredEnd | null;
+  retraced(stroke: StrokePath, start: Pose16, reachLdu: number): boolean;
+  level(end: number): boolean;
+  onTrack(xLdu: number, zLdu: number): boolean;
   catches(end: Pose16, xLdu: number, zLdu: number): boolean;
   pose(end: number): Pose16;
   placement(end: number): number | undefined;
@@ -493,6 +506,7 @@ export class TrackDrag {
   );
   private readonly at = new Float64Array(2);
   private readonly missSpan = new Float64Array(2);
+  private readonly heldRun = new HeldRun();
   private field: DragField;
   private site: StrokeSite;
   private seatsPending: boolean;
@@ -600,16 +614,16 @@ export class TrackDrag {
   }
 
   private readonly strokeMovedBy = (xLdu: number, zLdu: number): StrokePath => {
-    if (xLdu === 0 && zLdu === 0) return this.stroke;
+    if (xLdu === 0 && zLdu === 0) return this.routed(this.stroke);
     this.moved = this.movedStroke(this.moved, xLdu, zLdu);
-    return this.moved.stroke;
+    return this.routed(this.moved.stroke);
   };
 
   private readonly framedStrokeMovedBy = (xLdu: number, zLdu: number): StrokePath => {
     const frame = this.framedMovedFrame;
-    if (xLdu === 0 && zLdu === 0) return this.strokeIn(frame);
+    if (xLdu === 0 && zLdu === 0) return this.routed(this.strokeIn(frame));
     this.framedMoved = this.movedStroke(this.framedMoved, xLdu - frame.xLdu, zLdu - frame.zLdu);
-    return this.framedMoved.stroke;
+    return this.routed(this.framedMoved.stroke);
   };
 
   private movedStroke(known: MovedStroke | null, xLdu: number, zLdu: number): MovedStroke {
@@ -687,16 +701,26 @@ export class TrackDrag {
     if (this.fromEnd === null) this.start = this.newRunStart();
     const start = this.start;
     if (!start) return;
-    const target = this.ends.near(hitX, hitZ, this.fromEnd);
+    const near = this.ends.near(hitX, hitZ, this.fromEnd);
+    const entered = this.ends.entered(this.stroke, this.fromEnd);
+    const target = entered?.end ?? near;
+    this.strokeEndLdu = entered && entered.end !== near ? entered.arcLdu : null;
+    const stroke = this.routed(this.stroke);
     this.armRamp?.(this.field, target);
     const goal = target === null ? this.ownStartGoal(start, hitX, hitZ) : this.goalAt(target);
     this.target = target;
     this.goal = goal?.pose ?? null;
     this.withheld = null;
-    const followed = this.router.follow(start, this.stroke, this.site, goal);
-    const smart = this.smartPlan(start, followed, goal);
+    const followed = this.heldRun.hold(this.router.follow(start, stroke, this.site, goal));
+    const back = goal && !followed.joined ? this.backFrom(start, stroke, goal) : null;
+    const planned = back ? null : this.smartPlan(start, stroke, followed, goal);
+    const drawn =
+      planned && goal && planned.closure !== "exact"
+        ? this.router.drawnJoin(start, stroke, this.site, goal)
+        : null;
+    const smart = drawn ? null : planned;
     this.smartRoute = smart;
-    this.runStart = smart?.start ?? start;
+    this.runStart = back?.start ?? smart?.start ?? start;
     if (smart) {
       this.goal = goal?.closesRun && smart.closure !== "exact" ? null : (smart.goal ?? this.goal);
       this.closure = smart.closure;
@@ -704,12 +728,14 @@ export class TrackDrag {
       this.blockedMove = smart.blockedMove;
       this.blocker = smart.blocker;
       this.withheld = smart.withheld;
+    } else if (back || drawn) {
+      this.joined(back?.moves ?? drawn ?? NO_MOVES);
     } else if (!goal) {
       this.keepFollowed(followed);
     } else if (this.seatsPending) {
       this.withhold("pending", this.unjoined(followed), NO_OBSTACLE);
     } else {
-      this.joinOrWithhold(start, followed, goal);
+      this.joinOrWithhold(start, stroke, followed, goal);
       if (goal.closesRun && this.closure !== "exact") this.keepFollowed(followed);
     }
     this.smartSkip = this.skipAt(smart ? smart.blocker : followed.blocker);
@@ -736,6 +762,7 @@ export class TrackDrag {
 
   private smartPlan(
     start: Pose16,
+    stroke: StrokePath,
     followed: FollowedRun,
     goal: StrokeGoal | null,
   ): SmartRoute | null {
@@ -751,7 +778,7 @@ export class TrackDrag {
           owner: this.site.startOwner,
           strokeMovedBy: this.framedStrokeMovedBy,
         },
-        this.strokeIn(frame),
+        this.routed(this.strokeIn(frame)),
         this.field,
         followed,
       );
@@ -763,7 +790,7 @@ export class TrackDrag {
         owner: this.site.startOwner,
         strokeMovedBy: this.strokeMovedBy,
       },
-      this.stroke,
+      stroke,
       this.field,
       followed,
       goal,
@@ -814,7 +841,9 @@ export class TrackDrag {
     if (this.fromEnd !== null) return null;
     if (this.stroke.length < LOOP_BACK_PIECES * 2 * this.router.startReachLdu) return null;
     const pose = pose16(start.position, start.heading + HALF_TURN_16);
-    if (!this.ends.catches(pose, hitX, hitZ)) return null;
+    const piece = 2 * this.router.startReachLdu;
+    if (!this.ends.catches(pose, hitX, hitZ) && !this.ends.retraced(this.stroke, pose, piece))
+      return null;
     const last = this.lastGoal;
     if (last?.closesRun && pose16Equals(last.pose, pose)) return last;
     const goal: StrokeGoal = { pose, owner: NO_OBSTACLE, closesRun: true };
@@ -836,14 +865,19 @@ export class TrackDrag {
     };
   }
 
-  private joinOrWithhold(start: Pose16, followed: FollowedRun, goal: StrokeGoal): void {
+  private joinOrWithhold(
+    start: Pose16,
+    stroke: StrokePath,
+    followed: FollowedRun,
+    goal: StrokeGoal,
+  ): void {
     if (followed.joined) {
-      this.joinLanded(start, followed, goal);
+      this.joinLanded(start, stroke, followed, goal);
       return;
     }
     this.solvingStart = start;
     this.solvingGoal = goal;
-    const join = this.router.join(start, this.stroke, followed, goal, this.site, this.closeWhole);
+    const join = this.router.join(start, stroke, followed, goal, this.site, this.closeWhole);
     if (join.kind === "searching") {
       this.search(followed);
       return;
@@ -858,7 +892,35 @@ export class TrackDrag {
     this.blocker = join.kind === "blocked" ? join.blocker : NO_OBSTACLE;
   }
 
-  private joinLanded(start: Pose16, followed: FollowedRun, goal: StrokeGoal): void {
+  private strokeEndLdu: number | null = null;
+
+  private routed(stroke: StrokePath): StrokePath {
+    const arcLdu = this.strokeEndLdu;
+    return arcLdu === null ? stroke : stroke.reversedUntil(arcLdu).reversedUntil(arcLdu);
+  }
+
+  private backFrom(start: Pose16, stroke: StrokePath, goal: StrokeGoal): Lead | null {
+    const { target } = this;
+    if (this.fromEnd !== null || this.seatsPending) return null;
+    if (target === null || !this.ends.level(target)) return null;
+    if (this.ends.onTrack(this.press.hitX, this.press.hitZ)) return null;
+    const drawn = this.router.drawnJoin(start, stroke, this.site, goal);
+    if (drawn) return { start, moves: drawn };
+    const { clearance, support } = this.site;
+    const site: StrokeSite = { clearance, support, startOwner: goal.owner };
+    const back = runBack(this.router, goal.pose, stroke.reversedUntil(stroke.length), site);
+    if (!back || back.moves.length === 0 || back.blocker !== NO_OBSTACLE) return null;
+    if (poseGapLdu(back.start, start) > 2 * this.router.startReachLdu) return null;
+    const top = this.router.studlessScan(goal.pose, back.laid, site, NO_OBSTACLE).blocker;
+    return top === NO_OBSTACLE ? back : null;
+  }
+
+  private joinLanded(
+    start: Pose16,
+    stroke: StrokePath,
+    followed: FollowedRun,
+    goal: StrokeGoal,
+  ): void {
     const top = this.router.studlessScan(
       start,
       followed.moves,
@@ -873,7 +935,7 @@ export class TrackDrag {
     const short = this.unjoined(followed);
     this.solvingStart = start;
     this.solvingGoal = goal;
-    const detour = this.router.join(start, this.stroke, short, goal, this.site, this.closeWhole);
+    const detour = this.router.join(start, stroke, short, goal, this.site, this.closeWhole);
     if (detour.kind === "exact") this.joined(detour.moves);
     else if (detour.kind === "searching") this.search(short);
     else this.withhold("unsupported", short, top);

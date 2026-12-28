@@ -1,5 +1,5 @@
 import type { LatticePose } from "@brr/domain";
-import type { Reason } from "@brr/schema/outcome";
+import type { Reason, Subject } from "@brr/schema/outcome";
 import type { RailMismatch } from "./track-drag.ts";
 
 export type ConnectorGender = "male" | "female";
@@ -24,6 +24,7 @@ export interface PlacedModelView {
   readonly item: string;
   readonly label: string;
   readonly pose: LatticePose;
+  readonly hiddenLayer?: Subject;
 }
 
 export interface HoverMateCount {

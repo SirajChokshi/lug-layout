@@ -252,7 +252,13 @@ export class Simulation {
     for (const vehicle of spec.vehicles) {
       this.vehicleEnds.push(...(vehicle.ends ?? (["none", "none"] as const)));
     }
-    this.keeper?.place(train, this, this.switchStates);
+    this.keeper?.place(
+      train,
+      this,
+      this.switchStates,
+      Math.max(0, Math.min(...axles)),
+      Math.max(0, length - Math.max(...axles)),
+    );
     this.trainCount++;
     return train;
   }
@@ -613,6 +619,10 @@ export class Simulation {
       return;
     }
     if ((this.trainSpeed[train] ?? 0) > 0) return;
+    if (this.trainBlockedBy[train] !== NOT_BLOCKED && this.trainThrottle[train] === 0) {
+      this.trainAutopilot[train] = AUTOPILOT_OFF;
+      return;
+    }
     const ahead = this.stationAhead(train);
     if (ahead <= STATION_ARRIVED_LDU) {
       const slot = this.stationSlot;

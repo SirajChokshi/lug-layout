@@ -60,7 +60,7 @@ import type {
   TrackExtendView,
   UnjoinedEndView,
 } from "../edit/track-extension.ts";
-import type { PlaySnapshot } from "../play/train-play.ts";
+import { underWay, type PlaySnapshot } from "../play/train-play.ts";
 import type { NamedPieceCount, PieceCount, RailMismatch } from "../edit/track-drag.ts";
 import { mixedRailText } from "../edit/mixed-rails.ts";
 import type { ShellMode } from "./shell-mode.ts";
@@ -1602,7 +1602,7 @@ function playView(play: PlaySnapshot): HintView {
     hints: [
       key("throttle-up", "faster"),
       key("throttle-down", "slower, then back"),
-      key("stop-train", derailed || play.targetLduPerS !== 0 ? "stop" : "start"),
+      key("stop-train", derailed || underWay(play) ? "stop" : "start"),
       key("rerail", "rerail"),
       gesture("Click a switch", "throw it"),
       key("play", "leave play"),

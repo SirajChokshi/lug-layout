@@ -126,9 +126,25 @@ function otherName(subject: Subject | undefined, context: ReasonContext): string
   return subject?.name !== undefined && name === context.held ? `another ${name}` : name;
 }
 
-function overlapText([model, piece]: ReadonlyArray<Subject>, context: ReasonContext): string {
-  const other = otherName(model, context);
-  if (piece?.name === undefined) return `overlaps ${other}`;
+export function onHiddenLayer(layer: Subject | undefined): string {
+  return layer === undefined ? "" : ` on hidden layer "${layer.name ?? SOMETHING}"`;
+}
+
+function whereHidden(subjects: ReadonlyArray<Subject>): string {
+  const last = subjects[subjects.length - 1];
+  return last?.kind === SUBJECT.hiddenLayer ? onHiddenLayer(last) : "";
+}
+
+function hiddenNamed(subjects: ReadonlyArray<Subject>, context: ReasonContext): string {
+  const placed = subjects.slice(0, -1);
+  const names = placed.length === 1 ? otherName(placed[0], context) : builderNamesOf(placed);
+  return `${names}${whereHidden(subjects)}`;
+}
+
+function overlapText(subjects: ReadonlyArray<Subject>, context: ReasonContext): string {
+  const [model, piece] = subjects;
+  const other = `${otherName(model, context)}${whereHidden(subjects)}`;
+  if (piece?.name === undefined || piece.kind === SUBJECT.hiddenLayer) return `overlaps ${other}`;
   const name = builderName(piece.name);
   return piece.kind === SUBJECT.held
     ? `its ${name} overlaps ${other}`
@@ -149,6 +165,17 @@ function standingText(subjects: ReadonlyArray<Subject>): string {
     ...(models > 0 ? [counted(models, "model", "models")] : []),
     ...(pieces > 0 ? [counted(pieces, "track piece", "track pieces")] : []),
   ].join(" and ");
+}
+
+function stayedText(subjects: ReadonlyArray<Subject>): string {
+  const layer = subjects.find(({ kind }) => kind === SUBJECT.layer);
+  const stayed = subjects.filter(({ kind }) => kind !== SUBJECT.layer);
+  const where = stayed.length === 1 ? "where it was" : "where they were";
+  const lock =
+    layer === undefined
+      ? "because of locked layers"
+      : `because layer "${layer.name ?? SOMETHING}" is locked`;
+  return `${standingText(stayed)} stayed ${where}, ${lock}`;
 }
 
 const LISTED_NAMES = 3;
@@ -258,6 +285,12 @@ function itOrNames(subjects: ReadonlyArray<Subject>): string {
   return subjects.length === 0 ? "it" : namesOf(subjects);
 }
 
+function selectSetting(kinds: string | undefined, layer: Subject | undefined): string {
+  if (layer === undefined) return kinds ?? SOMETHING;
+  const onLayer = `layer "${layer.name ?? SOMETHING}"`;
+  return kinds === undefined ? onLayer : `${kinds} on ${onLayer}`;
+}
+
 const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.explained]: ({ detail }) => detail ?? "it was refused",
   [REASON.failed]: ({ detail }) => detail ?? "it failed",
@@ -284,6 +317,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `${namesOf(subjects)} ${isAre(subjects)} already in Your models, so ${subjects.length === 1 ? "it isn't" : "they aren't"} added again`,
   [REASON.leftStanding]: ({ subjects }) =>
     `${standingText(subjects)} ${subjects.length === 1 ? "was" : "were"} left standing there`,
+  [REASON.stayedLocked]: ({ subjects }) => stayedText(subjects),
   [REASON.leftOffTables]: ({ subjects }) =>
     subjects.length === 1
       ? `${namesOf(subjects)} no longer stands on a table`
@@ -400,6 +434,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     detail ?? `layer "${subjects[0]?.name ?? SOMETHING}" is locked, so nothing can be added to it`,
   [REASON.layerHidden]: ({ subjects }) =>
     `layer "${subjects[0]?.name ?? SOMETHING}" is hidden, so nothing can be added to it`,
+  [REASON.outsideSelectFilter]: ({ subjects, detail }) =>
+    `Select is set to ${selectSetting(detail, subjects[0])}`,
   [REASON.trackLocked]: ({ subjects }) =>
     `the track there is on locked layer "${subjects[0]?.name ?? SOMETHING}"`,
   [REASON.replaceLocked]: ({ subjects }) =>
@@ -413,21 +449,24 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     const off = plate === undefined ? "them" : "it";
     return `can't replace ${under}: ${holds} ${piece}. To place this, move ${track ? "that track" : "that model"} off ${off} first`;
   },
+  [REASON.standsOnHidden]: ({ subjects }, context) =>
+    `it stands on ${hiddenNamed(subjects, context)}`,
+  [REASON.joinsHidden]: ({ subjects }, context) => `it joins ${hiddenNamed(subjects, context)}`,
   [REASON.belowTable]: "would go below the table",
   [REASON.cannotSeatExactly]: ({ subjects }, context) =>
-    `cannot seat exactly with ${otherName(subjects[0], context)}: a connector there is tilted`,
+    `cannot seat exactly with ${otherName(subjects[0], context)}${whereHidden(subjects)}: a connector there is tilted`,
   [REASON.tipsOff]: ({ subjects }) =>
-    `would tip off ${nameOf(subjects[0], "what it touches")}, its weight isn't over what it stands on`,
+    `would tip off ${nameOf(subjects[0], "what it touches")}${whereHidden(subjects)}, its weight isn't over what it stands on`,
   [CORE_REASON.collides]: ({ subjects }, context) => overlapText(subjects, context),
   [CORE_REASON.noSupport]: ({ detail }) => detail ?? "nothing here to rest on",
   [CORE_REASON.shapesPending]: ({ subjects }) =>
-    `waiting for part shapes to check it against ${nameOf(subjects[0])}…`,
+    `waiting for part shapes to check it against ${nameOf(subjects[0])}${whereHidden(subjects)}…`,
   [CORE_REASON.shapeMissing]: ({ subjects }) =>
-    `can't check it against ${nameOf(subjects[0])}: the shape of ${nameOf(subjects[1], "a part")} didn't load`,
+    `can't check it against ${nameOf(subjects[0])}${whereHidden(subjects)}: the shape of ${nameOf(subjects[1], "a part")} didn't load`,
   [CORE_REASON.connectorsPending]:
     "its connectors are still being read, so it can't be checked here yet",
   [TRACK_REASON.crossesPiece]: ({ subjects }) =>
-    `crosses the ${nameOf(subjects[0], "track")} laid there`,
+    `crosses the ${nameOf(subjects[0], "track")} laid there${whereHidden(subjects)}`,
   [TRACK_REASON.crossesRun]: "crosses the run you're drawing",
   [TRACK_REASON.outerLoopWontClose]:
     "no outer loop can close around the loop beside it with this system's own track",
@@ -440,9 +479,9 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [TRACK_REASON.noSecondLine]:
     "there's no second line here to cross over to: draw a line beside this one first, or hold a passing siding",
   [TRACK_REASON.runsInto]: ({ subjects }, context) =>
-    `runs into ${otherName(subjects[0], context)}`,
+    `runs into ${otherName(subjects[0], context)}${whereHidden(subjects)}`,
   [TRACK_REASON.onStudlessTop]: ({ subjects }) =>
-    `would sit on ${nameOf(subjects[0])} where it has no studs`,
+    `would sit on ${nameOf(subjects[0])}${whereHidden(subjects)} where it has no studs`,
   [TRACK_REASON.trainOnPiece]: ({ subjects }) =>
     subjects[1] === undefined
       ? `${nameOf(subjects[0])} stands on this track`
@@ -620,8 +659,10 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [REMEDY.openInNewWorld]: () => "open the file in a new world",
   [REMEDY.addToThisWorld]: () =>
     "use File > Add a world or plan file to this world to place it elsewhere",
+  [REMEDY.moveAlone]: () => "Ctrl- or Cmd-drag to leave what's on it",
   [REMEDY.unlockLayer]: () => "click its lock in Layers to unlock it",
   [REMEDY.showLayer]: () => "click its eye in Layers to show it",
+  [REMEDY.changeSelectFilter]: () => "change it under Select to pick this",
   [TRACK_REMEDY.moveTrainOff]: () => "move it off to unlock this track",
 };
 
@@ -640,6 +681,19 @@ function remedyTexts(remedies: ReadonlyArray<Remedy> | undefined): ReadonlyArray
     const phrase = REMEDIES[remedy.code];
     return phrase ? [phrase(remedy)] : [];
   });
+}
+
+export function withRemediesText(
+  text: string,
+  shown: ReadonlyArray<Remedy> | undefined,
+  remedies: ReadonlyArray<Remedy>,
+): string {
+  const before = remedyTexts(shown);
+  const tail = before.length === 0 ? "" : `${REMEDY_LEAD}${listedRemedies(before)}`;
+  if (tail !== "" && text.includes(tail)) {
+    return text.replace(tail, () => `${REMEDY_LEAD}${listedRemedies(remedyTexts(remedies))}`);
+  }
+  return `${text}${REMEDY_LEAD}${listedRemedies(remedyTexts(remedies.slice(shown?.length ?? 0)))}`;
 }
 
 const LEAD_KINDS: ReadonlySet<string> = new Set([SUBJECT.member, SUBJECT.layoutPiece]);

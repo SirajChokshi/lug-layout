@@ -22,6 +22,7 @@ import {
   type ResumableClearClosure,
 } from "@brr/domain";
 import {
+  PLATE_LDU,
   POSE16_IDENTITY,
   STUD_LDU,
   planeHypot,
@@ -113,12 +114,17 @@ const USERS_SIDING = [
   ...[160, 480, 800, 1120].map((x) => `1 72 ${x} 0 0 1 0 0 0 1 0 0 0 1 53401.dat`),
 ].join("\n");
 const USERS_MAIN_FILE = "my-long-main.ldr";
-const USERS_MAIN = [
-  "0 My long main",
-  `0 Name: ${USERS_MAIN_FILE}`,
-  "0 Author: Brick Railroad tests, a user's own long 9V main laid by hand",
-  ...Array.from({ length: 12 }, (_v, i) => `1 72 ${160 + 320 * i} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`),
-].join("\n");
+const usersMain = (xLdu = 0, zLdu = 0): string =>
+  [
+    "0 My long main",
+    `0 Name: ${USERS_MAIN_FILE}`,
+    "0 Author: Brick Railroad tests, a user's own long 9V main laid by hand",
+    ...Array.from(
+      { length: 12 },
+      (_v, i) => `1 72 ${xLdu + 160 + 320 * i} 0 ${zLdu} 1 0 0 0 1 0 0 0 1 74746.dat`,
+    ),
+  ].join("\n");
+const OFF_GRID_LDU = 7;
 const USERS_MILS_CORNER = new URL(
   "../../../test-fixtures/mils/my-mils-corner.ldr",
   import.meta.url,
@@ -614,7 +620,7 @@ async function filePieces(name: string, text: string): Promise<ReadonlyArray<Fra
   );
   const frame = latticeFrame(0, 0, 0);
   if (!frame) throw new Error("the origin is a lattice frame");
-  return heldPieces(track, frame, 0);
+  return [...heldPieces(track, frame, 0), ...heldRuns(track, frame, 0, 1)];
 }
 
 async function placedAsModel(layout: TrackDrawing, name: string, text: string): Promise<void> {
@@ -1613,6 +1619,40 @@ it(
 );
 
 it(
+  "a stroke from laid track to a line in a user's own model beside it lays nothing and says the lines aren't a crossover's spacing apart only when they share a frame and aren't",
+  async () => {
+    const spacing = crossoverSpacingStuds();
+    const cases = [
+      { offGridLdu: 0, apart: spacing + 8, noFit: "spacing" },
+      { offGridLdu: 0, apart: spacing, noFit: "no-exact" },
+      { offGridLdu: OFF_GRID_LDU, apart: spacing, noFit: "no-exact" },
+    ];
+    for (const { offGridLdu, apart, noFit } of cases) {
+      const layout = drawing(true);
+      await placedAsModel(layout, USERS_MAIN_FILE, usersMain(offGridLdu, -STUD_LDU * spacing));
+      layLine(layout, [NEXT_STRAIGHT_STUDS / 2, spacing + apart], 0, LINE_STRAIGHTS);
+      const { view, outcome } = stroke(
+        layout,
+        polyline([
+          [20, spacing + apart - 0.4],
+          [60, spacing + apart / 2],
+          [100, spacing + 0.4],
+        ]),
+      );
+
+      expect({ offGridLdu, apart, shown: view?.noFit, refused: outcome.noFit }).toEqual({
+        offGridLdu,
+        apart,
+        shown: noFit,
+        refused: noFit,
+      });
+      expect(outcome.change).toEqual({ lift: [], lay: [] });
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
   "a second crossover drawn across the first, the other half of a scissors, meets its curves, so it lays nothing, saying switches and crossings fit only on straight track",
   () => {
     const spacing = crossoverSpacingStuds();
@@ -2111,7 +2151,7 @@ const IMPORTED_APPROACH_MODELS = [
   { name: "my-turned-approach-yard.ldr", part: "53401", count: 7, turned: true },
 ] as const;
 
-async function importedApproachModel(model: (typeof IMPORTED_APPROACH_MODELS)[number]) {
+async function importedApproachModel(model: (typeof IMPORTED_APPROACH_MODELS)[number], yLdu = 0) {
   const layout = drawing(true);
   const text = [
     "0 My approach yard",
@@ -2119,8 +2159,8 @@ async function importedApproachModel(model: (typeof IMPORTED_APPROACH_MODELS)[nu
     ...Array.from({ length: model.count }, (_v, i) => {
       const along = 320 * i - 160 * (model.count - 1);
       return model.turned
-        ? `1 72 320 0 ${along - 320} 0 0 -1 0 1 0 1 0 0 ${model.part}.dat`
-        : `1 72 ${along} 0 0 1 0 0 0 1 0 0 0 1 ${model.part}.dat`;
+        ? `1 72 320 ${yLdu} ${along - 320} 0 0 -1 0 1 0 1 0 0 ${model.part}.dat`
+        : `1 72 ${along} ${yLdu} 0 1 0 0 0 1 0 0 0 1 ${model.part}.dat`;
     }),
   ].join("\n");
   await placedAsModel(layout, model.name, text);
@@ -2149,7 +2189,7 @@ async function importedApproachModel(model: (typeof IMPORTED_APPROACH_MODELS)[nu
   };
   const alongOf = (end: TrackEndView) =>
     ux * (end.xLdu / STUD_LDU - cx) + uz * (end.zLdu / STUD_LDU - cz);
-  return { layout, draw, alongOf };
+  return { layout, at, draw, alongOf };
 }
 
 it(
@@ -2392,6 +2432,114 @@ it(
   TIMEOUT_MS,
 );
 
+const CAME_IN_PAST_THE_END_STUDS = [0, 6, 25] as const;
+
+it(
+  "a stroke from open ground that comes round to a line's open end, and stops on it or goes in through it and on along the line, lays a run that joins that end, leaves one new end where the stroke began and lifts nothing, with Smart track on or off, on generated 9V and 6-wide lines, a user's own yard laid piece by piece and an imported custom model",
+  async () => {
+    const lines = [twinLines(STRAIGHT), twinLines(SIX_WIDE_STRAIGHT), usersYardLaid].map(
+      (lay) => async (smart: boolean) => {
+        const layout = drawing(smart);
+        await lay(layout);
+        const [end] = layout
+          .openEnds()
+          .filter((open) => open.headingRadians === Math.PI)
+          .toSorted((a, b) => b.zLdu - a.zLdu);
+        if (!end) throw new Error("the line has an open end to its left");
+        const [endX, endZ] = [end.xLdu / STUD_LDU, end.zLdu / STUD_LDU];
+        return { layout, at: ([x, z]: StudPoint): StudPoint => [endX + x, endZ + z] };
+      },
+    );
+    const models = IMPORTED_APPROACH_MODELS.map((model) => async (smart: boolean) => {
+      const { layout, at } = await importedApproachModel(model, -PLATE_LDU);
+      layout.setSmart(smart);
+      return { layout, at: ([x, z]: StudPoint) => at([x - 8 * model.count, z]) };
+    });
+    for (const [i, line] of [...lines, ...models].entries()) {
+      for (const smart of [true, false]) {
+        for (const past of CAME_IN_PAST_THE_END_STUDS) {
+          const { layout, at } = await line(smart);
+          const open = layout.endPoses().length;
+          const corners: StudPoint[] = [
+            [-121, 30],
+            [-72, 30],
+            [-30, 0],
+            [past, 0],
+          ];
+          const { view, outcome } = stroke(layout, polyline(corners.map(at)));
+          const said = `line ${i}, smart ${smart}, ${past} studs past its end`;
+
+          expect(view, `${said}`).toMatchObject({ closure: "exact", replaces: 0, blocked: null });
+          expect(view?.smart?.inserted ?? [], `${said}`).toEqual([]);
+          expect(outcome.change.lift, `${said}`).toEqual([]);
+          expect(layout.endPoses(), `${said}`).toHaveLength(open);
+          expect(endsJoinedOrOpen(layout, allPieces(layout)), `${said}`).toEqual([]);
+        }
+      }
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a Smart stroke pressed on a laid line and drawn to another line's open end still branches through a switch or lays nothing, and never lays a loose run beside the pressed line",
+  () => {
+    for (const [line, other, corners, branches] of [
+      [
+        12,
+        [64, 16],
+        [
+          [24, 0.4],
+          [64, 16],
+        ],
+        true,
+      ],
+      [
+        12,
+        [80, 16],
+        [
+          [40, 0.4],
+          [80, 16],
+        ],
+        true,
+      ],
+      [
+        12,
+        [80, 32],
+        [
+          [32, 0.4],
+          [48, 32],
+          [80, 32],
+        ],
+        false,
+      ],
+      [
+        6,
+        [136, 8],
+        [
+          [88, 0.4],
+          [96, 0],
+          [116, 8],
+          [136, 8],
+        ],
+        false,
+      ],
+    ] as const) {
+      const layout = drawing(true);
+      layLine(layout, [0, 0], 0, line);
+      layLine(layout, other, 0, 3);
+      const { view, outcome } = stroke(layout, polyline(corners));
+      const said = `from ${corners[0].join()} to ${other.join()}`;
+      const switches = (view?.smart?.inserted ?? []).filter((part) => part.kind === "switch");
+      expect({ laid: outcome.change.lay.length > 0, switches: switches.length }, `${said}`).toEqual(
+        { laid: branches, switches: branches ? 1 : 0 },
+      );
+      expect(endsJoinedOrOpen(layout, allPieces(layout)), `${said}`).toEqual([]);
+    }
+  },
+  TIMEOUT_MS,
+);
+
 async function oneBranchDrawn(
   lay: (layout: TrackDrawing) => unknown,
   corners: ReadonlyArray<StudPoint>,
@@ -2493,7 +2641,7 @@ it(
         ],
       ],
       [
-        (layout) => laidAsTrack(layout, USERS_MAIN_FILE, USERS_MAIN),
+        (layout) => laidAsTrack(layout, USERS_MAIN_FILE, usersMain()),
         [
           [24, 0.3],
           [40, -30],
@@ -2502,7 +2650,7 @@ it(
         ],
       ],
       [
-        (layout) => laidAsTrack(layout, USERS_MAIN_FILE, USERS_MAIN),
+        (layout) => laidAsTrack(layout, USERS_MAIN_FILE, usersMain()),
         [
           [20, -0.3],
           [44, 28],

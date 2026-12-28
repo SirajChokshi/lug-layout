@@ -15,7 +15,7 @@ pub const MAX_FOLLOWED_PIECES: usize = 512;
 const HEADING_WEIGHT_PIECES_PER_RADIAN: f64 = 0.5;
 const HALF_TURN: i32 = 8;
 const POINT_FLOATS: usize = 3;
-const NO_FRAME: i32 = -1;
+pub(crate) const NO_FRAME: i32 = -1;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum StrokeError {
@@ -152,7 +152,7 @@ impl StrokePath {
         lo
     }
 
-    fn point_at(&self, arc: f64) -> [f64; 2] {
+    pub(crate) fn point_at(&self, arc: f64) -> [f64; 2] {
         if self.count() == 1 {
             return [self.points[0][0], self.points[0][1]];
         }
@@ -225,23 +225,26 @@ impl StrokePath {
                 best_arc = a + t;
             }
         }
-        let behind = self.point_at(best_arc - half_span);
-        let ahead = self.point_at(best_arc + half_span);
-        let (dx, dz) = (ahead[0] - behind[0], ahead[1] - behind[1]);
-        let tangent = if dx == 0.0 && dz == 0.0 {
-            f64::NAN
-        } else {
-            atan2(dz, dx)
-        };
         Projection {
             distance: best_distance,
             arc: best_arc,
-            tangent,
+            tangent: self.tangent_at(best_arc, half_span),
+        }
+    }
+
+    pub(crate) fn tangent_at(&self, arc: f64, half_span: f64) -> f64 {
+        let behind = self.point_at(arc - half_span);
+        let ahead = self.point_at(arc + half_span);
+        let (dx, dz) = (ahead[0] - behind[0], ahead[1] - behind[1]);
+        if dx == 0.0 && dz == 0.0 {
+            f64::NAN
+        } else {
+            atan2(dz, dx)
         }
     }
 }
 
-fn heading_error(heading: usize, tangent: f64) -> f64 {
+pub(crate) fn heading_error(heading: usize, tangent: f64) -> f64 {
     if tangent.is_nan() {
         return 0.0;
     }
@@ -282,6 +285,12 @@ struct Branch<'a> {
 pub struct SeamScene<'a> {
     pub kit: &'a SeamKit,
     pub seams: &'a [SeamLine],
+}
+
+impl SeamScene<'_> {
+    pub fn clear(&self, frame: usize, travel: &Pose16) -> bool {
+        frame >= self.kit.frames.len() || self.kit.clear(frame, travel, self.seams)
+    }
 }
 
 pub struct StrokeSite<'a> {
@@ -461,7 +470,7 @@ impl Follow {
         let mut next_seams = seams;
         if let Some((scene, travel)) = seams {
             if let Some(piece) = scene.kit.frames.get(frame) {
-                if !scene.kit.clear(frame, &travel, scene.seams) {
+                if !scene.clear(frame, &travel) {
                     return f64::INFINITY;
                 }
                 next_seams = Some((scene, exit_of(piece, &travel)));
@@ -507,10 +516,9 @@ impl Follow {
     }
 
     fn seam_clear(&self, site: &StrokeSite<'_>, frame: usize) -> bool {
-        let Some(scene) = &site.seams else {
-            return true;
-        };
-        frame >= scene.kit.frames.len() || scene.kit.clear(frame, &self.travel, scene.seams)
+        site.seams
+            .as_ref()
+            .is_none_or(|scene| scene.clear(frame, &self.travel))
     }
 
     fn choose(&self, site: &StrokeSite<'_>) -> Option<usize> {
@@ -539,22 +547,6 @@ impl Follow {
             }
         }
         best
-    }
-
-    fn placed(&self, kit: &KitFrames, frame: usize) -> Placement {
-        let entry = self.entries[frame];
-        let heading = normalize_heading(self.heading as i32 + HALF_TURN - entry.heading);
-        let mut shift = self.coefficients;
-        add_rotated(&entry.connector, heading as i32, &mut shift, -1.0);
-        let mut sum = self.start;
-        for k in 0..COEFFICIENTS {
-            sum[k] += shift[k];
-        }
-        Placement {
-            frame,
-            heading,
-            studs: studs(kit, &sum),
-        }
     }
 
     fn placement_pose(&self, frame: usize) -> RampPose {
@@ -761,7 +753,14 @@ impl Follow {
                 self.phase = Phase::Retry { frame, except, hit };
                 return Ok(Some(Asked::Clear {
                     blocker: hit,
-                    placement: self.placed(site.kit, frame),
+                    placement: piece_placement(
+                        site.kit,
+                        &self.entries,
+                        &self.start,
+                        &self.coefficients,
+                        self.heading,
+                        frame,
+                    ),
                 }));
             }
             if hit != NO_OBSTACLE {
@@ -869,6 +868,29 @@ pub fn lay(
     site.clearance
         .add_shifted(piece.outline(heading).points, at[0], at[1])?;
     Ok(())
+}
+
+pub(crate) fn piece_placement(
+    kit: &KitFrames,
+    entries: &[Entry],
+    start: &[f64; COEFFICIENTS],
+    offset: &[f64; COEFFICIENTS],
+    heading: usize,
+    frame: usize,
+) -> Placement {
+    let entry = entries[frame];
+    let placed = normalize_heading(heading as i32 + HALF_TURN - entry.heading);
+    let mut shift = *offset;
+    add_rotated(&entry.connector, placed as i32, &mut shift, -1.0);
+    let mut sum = *start;
+    for k in 0..COEFFICIENTS {
+        sum[k] += shift[k];
+    }
+    Placement {
+        frame,
+        heading: placed,
+        studs: studs(kit, &sum),
+    }
 }
 
 pub fn pose_ldu(
