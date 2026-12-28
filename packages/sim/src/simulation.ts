@@ -613,6 +613,10 @@ export class Simulation {
       return;
     }
     if ((this.trainSpeed[train] ?? 0) > 0) return;
+    if (this.trainBlockedBy[train] !== NOT_BLOCKED && this.trainThrottle[train] === 0) {
+      this.trainAutopilot[train] = AUTOPILOT_OFF;
+      return;
+    }
     const ahead = this.stationAhead(train);
     if (ahead <= STATION_ARRIVED_LDU) {
       const slot = this.stationSlot;

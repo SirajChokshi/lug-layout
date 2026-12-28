@@ -3,6 +3,7 @@ import {
   PLAY_THROTTLE_STEP_LDU_PER_S,
   STUD_LDU,
   trainName,
+  underWay,
   type IEditor,
   type IRunningGear,
   type ITrainPlay,
@@ -67,6 +68,7 @@ function heldText(
 }
 
 const AT_THE_END = "at the end of the line";
+const AT_THE_STATION = "stopped at the station";
 const DRIVEN_BY_HAND = -1;
 
 function atTheEnd(train: PlayTrainView | undefined): boolean {
@@ -77,10 +79,10 @@ function motionText(snapshot: PlaySnapshot): string {
   if (snapshot.derailSpeedLduPerS > 0) return "derailed";
   const driven = snapshot.trains[snapshot.driven];
   if (snapshot.speedLduPerS === 0) {
-    if (snapshot.autopilot === "dwelling") return "stopped at the station";
+    if (snapshot.autopilot === "dwelling") return AT_THE_STATION;
     if (driven?.signal) return "stopped at the red signal";
     if (snapshot.autopilot === "turning" || atTheEnd(driven)) return AT_THE_END;
-    if (snapshot.targetLduPerS === 0) return "stopped";
+    if (!underWay(snapshot)) return "stopped";
     if (snapshot.heldBy === null) return "starting";
     return heldText(driven, snapshot.heldBy, snapshot.trains);
   }
@@ -112,7 +114,8 @@ function trainStateText(train: PlayTrainView, trains: ReadonlyArray<PlayTrainVie
   if (train.blockedBy !== null && train.speedLduPerS === 0) return `stopped at ${train.blockedBy}`;
   if (train.signal !== null && train.speedLduPerS === 0) return "stopped at the red signal";
   if (train.speedLduPerS !== 0) return `${studsPerSecond(train.speedLduPerS)} studs/s`;
-  if (train.heldBy !== null && train.targetLduPerS !== 0) {
+  if (train.autopilot === "dwelling") return AT_THE_STATION;
+  if (train.heldBy !== null && underWay(train)) {
     return heldText(train, train.heldBy, trains);
   }
   return "stopped";
@@ -227,7 +230,7 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
             type="button"
             className="play-stop"
             disabled={derailed}
-            aria-disabled={target === 0}
+            aria-disabled={!underWay(snapshot)}
             onClick={() => play.drive(0)}
           >
             Stop<span className="key-hint"> ({shortcutText("stop-train")})</span>

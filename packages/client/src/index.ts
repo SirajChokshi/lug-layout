@@ -478,7 +478,7 @@ export {
   STARTER_WORLDS,
   LAYOUT_LINK,
 } from "./tokens.ts";
-export { playing } from "./play/train-play.ts";
+export { playing, underWay } from "./play/train-play.ts";
 export { PLAY_CAMERA_MODES, type PlayCameraMode } from "./play/play-camera.ts";
 export type { ISwitchRoutes, SwitchRoutesView } from "./trains/switch-routes.ts";
 export type {
