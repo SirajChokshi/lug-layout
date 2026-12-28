@@ -40,7 +40,9 @@ function cube(): PartMesh {
       positions.push(...corner);
       normals.push(...normal);
     }
-    indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    const reversed = (normal[axis] ?? 0) * (axis === 1 ? -1 : 1) < 0;
+    const [second, fourth] = reversed ? [base + 3, base + 1] : [base + 1, base + 3];
+    indices.push(base, second, base + 2, base, base + 2, fourth);
   }
   return {
     positions: Float32Array.from(positions),
@@ -49,9 +51,21 @@ function cube(): PartMesh {
   };
 }
 
-function scene(color: number): ThumbnailScene {
+function cubeWithInwardCopies(): PartMesh {
+  const { positions, normals, groups } = cube();
+  const outward = groups[0]?.indices ?? new Uint32Array(0);
+  const vertices = positions.length / 3;
+  const inward = outward.toReversed().map((index) => vertices + index);
   return {
-    meshes: [cube()],
+    positions: Float32Array.from([...positions, ...positions]),
+    normals: Float32Array.from([...normals, ...normals.map((value) => -value)]),
+    groups: [{ ldrawColor: INHERIT_COLOR, indices: Uint32Array.from([...inward, ...outward]) }],
+  };
+}
+
+function scene(color: number, mesh = cube()): ThumbnailScene {
+  return {
+    meshes: [mesh],
     count: 1,
     mesh: Uint32Array.of(0),
     color: Uint32Array.of(color),
@@ -154,6 +168,21 @@ describe("renderThumbnail", () => {
   it("blends the front of a translucent item over the background at its LDConfig alpha", () => {
     const [, , , a = 0] = pixel(renderThumbnail(scene(TRANS_CLEAR), COLORS), centre, centre);
     expect(a).toBe(128);
+  });
+
+  it.each([RED, TRANS_CLEAR])(
+    "lights a mirrored part of colour %i like the same part unmirrored",
+    (color) => {
+      const plain = scene(color);
+      const mirrored = { ...plain, matrices: Float32Array.of(-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0) };
+      expect(renderThumbnail(mirrored, COLORS)).toEqual(renderThumbnail(plain, COLORS));
+    },
+  );
+
+  it("shows the outward faces of a part that also has every face turned inward", () => {
+    expect(renderThumbnail(scene(RED, cubeWithInwardCopies()), COLORS)).toEqual(
+      renderThumbnail(scene(RED), COLORS),
+    );
   });
 
   it("refuses a colour LDConfig does not define", () => {
