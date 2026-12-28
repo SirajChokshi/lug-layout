@@ -522,7 +522,7 @@ export function prefetchDeltaFits(
     fits[base + e] =
       outline !== null || carried !== null || (shape !== null && shape.footing.length > 0)
         ? 0
-        : answers[from + e] === 1
+        : answers[from + e] !== COVER_INSIDE
           ? 2
           : 1;
   }
@@ -563,7 +563,7 @@ export function prefetchDeltaFits(
       const span = shape.footing.length / RECT_FLOATS;
       if (span === 0) continue;
       fits[base + e] = 1;
-      for (let i = 0; i < span; i++) if (answers[from + i] === 1) fits[base + e] = 2;
+      for (let i = 0; i < span; i++) if (answers[from + i] !== COVER_INSIDE) fits[base + e] = 2;
       from += span;
     }
   }
