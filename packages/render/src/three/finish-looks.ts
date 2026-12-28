@@ -12,15 +12,17 @@ const BASE_LOOK = "the plastic look";
 const LOOK_DECISION = "look decision (coordinator, Dec 1), pending owner review";
 const FABRIC_LOOK_DECISION =
   "look values by #1580's author (Cursor Agent, Dec 9): roughness 1, no clearcoat, for rough uncoated cloth";
-const CALIBRATED_LOOK_DECISION =
-  "look decision (coordinator, Dec 1), pending owner review; environment intensity is the smallest tenth at which my-finishes.mpd's bricks in this finish are no darker than in the plastic look";
+const METALLIC_LOOK_DECISION =
+  "look decision (Dec 27), pending owner review: a brick's top is as bright as plastic of the same colour and its sides about a third as bright as its top, where metalness 1 left them near black";
+const METALLIC_METALNESS = 0.65;
+const METALLIC_ENVIRONMENT_INTENSITY = 2.4;
 
 const METAL: FinishLook = {
-  metalness: 1,
+  metalness: METALLIC_METALNESS,
   roughness: 0.35,
   clearcoat: false,
-  environmentIntensity: 3.6,
-  decision: CALIBRATED_LOOK_DECISION,
+  environmentIntensity: METALLIC_ENVIRONMENT_INTENSITY,
+  decision: METALLIC_LOOK_DECISION,
 };
 
 export const FINISH_LOOKS: Readonly<Record<PaletteFinish, FinishLook>> = {
@@ -32,11 +34,11 @@ export const FINISH_LOOKS: Readonly<Record<PaletteFinish, FinishLook>> = {
     decision: BASE_LOOK,
   },
   chrome: {
-    metalness: 1,
+    metalness: METALLIC_METALNESS,
     roughness: 0.15,
     clearcoat: false,
-    environmentIntensity: 3.6,
-    decision: CALIBRATED_LOOK_DECISION,
+    environmentIntensity: METALLIC_ENVIRONMENT_INTENSITY,
+    decision: METALLIC_LOOK_DECISION,
   },
   metal: METAL,
   matteMetallic: METAL,
