@@ -39,7 +39,7 @@ use brick_connect::{
 use brick_math::identify::{
     decimal_sixteenths, identified, identifies, sixteenth, sixteenths, IDENTIFY_LDU,
 };
-use brick_math::units::SIXTEENTHS_PER_LDU;
+use brick_math::units::{PLATE_LDU, SIXTEENTHS_PER_LDU};
 
 const MAX_DEPTH: usize = 64;
 const KEY_STEPS: f64 = 1.0 / IDENTIFY_LDU;
@@ -1034,7 +1034,8 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             .runs
             .iter()
             .filter(|run| run.facing > 0.0)
-            .filter_map(|run| self.male(solid, run, &mut flanks))
+            .flat_map(|run| self.standing_out(solid, run))
+            .filter_map(|run| self.male(solid, &run, &mut flanks))
             .collect();
         let mut flank_keys: Vec<&FlankKey> = flanks.keys().collect();
         brick_math::sort(&mut flank_keys);
@@ -1538,6 +1539,59 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         inference.off_lattice.push(connector);
     }
 
+    fn standing_out(&self, solid: &Solid, run: &Run) -> Vec<Run> {
+        if rooted(solid, run) != (false, false) {
+            return vec![run.clone()];
+        }
+        let StudProbe { radius, reach } = self.probe;
+        let size = self
+            .vocabulary
+            .size(Gender::Male, SectionShape::Round, run.radius);
+        if size != Some(radius) || run.to - run.from <= reach {
+            return Vec::new();
+        }
+        let exact_reach = Exact::from_f64(reach);
+        let ends = run.ends.as_ref();
+        let low_end = Run {
+            to: run.from + reach,
+            ends: ends.map(|(low, _)| (low.clone(), low.add(&exact_reach))),
+            ..run.clone()
+        };
+        let high_end = Run {
+            from: run.to - reach,
+            ends: ends.map(|(_, high)| (high.sub(&exact_reach), high.clone())),
+            ..run.clone()
+        };
+        [low_end, high_end]
+            .into_iter()
+            .filter(|end| rooted(solid, end) != (false, false))
+            .collect()
+    }
+
+    fn takes_a_plate(&self, solid: &Solid, stud: &Run, root: f64, outward: f64) -> bool {
+        let length = stud.to - stud.from;
+        let size = self
+            .vocabulary
+            .size(Gender::Male, SectionShape::Round, stud.radius)
+            .zip(self.vocabulary.length(SectionShape::Round, length));
+        if size != Some((self.probe.radius, self.probe.reach)) {
+            return false;
+        }
+        let probe = Probe {
+            axis: stud.axis,
+            inward: outward,
+            entrance: point_on(stud.axis, stud.center, root),
+            radius: stud.radius,
+        };
+        let beside = (IDENTIFY_LDU, length - IDENTIFY_LDU);
+        let above = (length + IDENTIFY_LDU, f64::from(PLATE_LDU) - IDENTIFY_LDU);
+        let (core, skin) = (stud.radius - IDENTIFY_LDU, stud.radius + IDENTIFY_LDU);
+        let clearance = HALF_GRID_LDU - IDENTIFY_LDU;
+        !solid.comes_within(&probe, beside, skin, core)
+            && !solid.section_reaches(&probe, beside, clearance, skin)
+            && !solid.comes_within(&probe, above, HALF_GRID_LDU, clearance)
+    }
+
     fn male(
         &self,
         solid: &Solid,
@@ -1545,15 +1599,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         flanks: &mut HashMap<FlankKey, Slab>,
     ) -> Option<MaleCandidate> {
         let length = run.to - run.from;
-        let from_end = Probe {
-            axis: run.axis,
-            inward: 1.0,
-            entrance: point_on(run.axis, run.center, run.from),
-            radius: run.radius,
-        };
-        let rooted_from = solid.stands_on(&from_end, 0.0, run.radius, 1.0);
-        let rooted_to = solid.stands_on(&from_end, length, run.radius, -1.0);
-        let (root, tip, outward, caps) = match (rooted_from, rooted_to) {
+        let (root, tip, outward, caps) = match rooted(solid, run) {
             (true, true) => (run.from, run.to, 1.0, Caps::Two),
             (true, false) => (run.from, run.to, 1.0, Caps::One),
             (false, true) => (run.to, run.from, -1.0, Caps::One),
@@ -1571,7 +1617,9 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                     RoundSurface::is_wall,
                 )
             });
-        if solid.enclosed(flank, run.center, &run.exact_center, RoundSurface::is_wall) {
+        if solid.enclosed(flank, run.center, &run.exact_center, RoundSurface::is_wall)
+            && !self.takes_a_plate(solid, run, root, outward)
+        {
             return None;
         }
         let frame = ldraw_frame(
@@ -2482,6 +2530,19 @@ fn runs(
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     (runs, inward_walls)
+}
+
+fn rooted(solid: &Solid, run: &Run) -> (bool, bool) {
+    let probe = Probe {
+        axis: run.axis,
+        inward: 1.0,
+        entrance: point_on(run.axis, run.center, run.from),
+        radius: run.radius,
+    };
+    (
+        solid.stands_on(&probe, 0.0, run.radius, 1.0),
+        solid.stands_on(&probe, run.to - run.from, run.radius, -1.0),
+    )
 }
 
 fn report_unanchored(slab: &Slab, inference: &mut Inference) {
