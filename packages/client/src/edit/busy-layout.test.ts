@@ -1146,3 +1146,35 @@ it(
   },
   TIMEOUT_MS,
 );
+
+it(
+  "offers the next piece at the end of a line drawn on a table with a finger",
+  async () => {
+    const frames: FrameRequestCallback[] = [];
+    const { editor, backend, container } = await editorAnsweredByMessage(frames);
+    const settled = () => answeredBetweenFrames(editor, frames);
+    container.get(PLAN_SERVICE).drawTable({ minX: -960, minZ: -320, maxX: 960, maxZ: 320 });
+    await settled();
+    await chosen(editor, STRAIGHTS);
+    backend.aim(-800, 0);
+    editor.pointerMove(0, 0);
+    await settled();
+    editor.dragStart(0, 0);
+    backend.aim(160, 0);
+    editor.dragMove(0, 0);
+    await settled();
+    editor.dragEnd(0, 0, 0);
+    editor.pointerLeave(true);
+    await settled();
+    const { track } = editor.snapshot();
+    const offered = { pieces: track?.pieces, goesOn: track?.extend?.continuing };
+    editor.extendTrack("left", 0);
+    await settled();
+
+    expect({ offered, added: editor.snapshot().track?.pieces }).toEqual({
+      offered: { pieces: 3, goesOn: true },
+      added: 4,
+    });
+  },
+  TIMEOUT_MS,
+);
