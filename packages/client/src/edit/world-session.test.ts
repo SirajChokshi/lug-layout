@@ -6770,6 +6770,34 @@ describe("kits", () => {
     expect(stored.value.manifest.contributors).toEqual(SHOW.contributors);
   });
 
+  it("leaves the show's builders and their parts collections out of a saved kit's file, and keeps the same selection one kit after a builder joins the show", async () => {
+    const { session, repository, edited, container } = await sessionOnIndexedDb();
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const maria = roster.add("Maria");
+    if (!maria.ok) throw new Error("Maria wasn't added");
+    const collection = { name: "marias-parts.csv", csv: "Part,Color,Quantity\n3001,4,12\n" };
+    expect(roster.setInventory(maria.value, collection)).toEqual([]);
+    edited.place(0);
+
+    const kits = () => session.view().kits.map(({ id, name, library }) => ({ id, name, library }));
+    const saved = await session.saveKit("Signal box", "club");
+    if (!saved) throw new Error("the kit wasn't saved");
+    const file = await repository.readArchive(saved.bytes);
+    const listed = kits();
+    expect(roster.add("Bob").ok).toBe(true);
+    expect(await session.saveKit("Signal box", "club")).not.toBeNull();
+
+    expect({
+      builders: file.ok && file.value.manifest.contributors,
+      listed,
+      listedAgain: kits(),
+    }).toEqual({
+      builders: undefined,
+      listed: [{ id: expect.any(String), name: "Signal box", library: "club" }],
+      listedAgain: listed,
+    });
+  });
+
   it("clears a saved kit's note about the trains it left behind once the builder starts the next file action", async () => {
     const { session, repository, edited } = await sessionOnIndexedDb({ edited: new YardWorld() });
     edited.place(0);

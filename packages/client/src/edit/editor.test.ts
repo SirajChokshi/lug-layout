@@ -13932,9 +13932,14 @@ describe("kits", () => {
     clickGround(editor, backend, pivot.x * STUD + 2000, pivot.z * STUD);
 
     expect({
+      builders: decodedOrThrow(
+        await repository.readArchive(kitFile.bytes),
+        "the kit file can't be read",
+      ).manifest.contributors,
       kit: await cottages(kitFile.bytes),
       world: await cottages((await editor.exportWorld()).bytes),
     }).toEqual({
+      builders: undefined,
       kit: [
         { x: 0, name: "Maria's cottage", owner: undefined },
         { x: 400, name: undefined, owner: undefined },

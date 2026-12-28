@@ -6404,11 +6404,9 @@ export class WorldSession implements IWorldSession {
         checkWorld();
         const { placements, track, placed, laysThirdParty, imported, trainsLeft } = read.value;
         const shards = worldShards(placements, track);
-        const builders = this.roster.contributors();
         const manifest = worldManifest(
           {
             ...this.freshHeader(kitName.value),
-            ...(builders.length > 0 ? { contributors: [...builders] } : {}),
             ...(laysThirdParty ? { allowThirdParty: true } : {}),
           },
           shards.map(shardEntry),
