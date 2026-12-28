@@ -1,12 +1,26 @@
 use std::collections::HashSet;
 
-use brick_math::units::PLATE_LDU;
+use brick_math::units::{PLATE_LDU, SIXTEENTHS_PER_LDU};
 
 use super::BoxLdu;
+use crate::model_volumes::{high_sixteenths, low_sixteenths};
 use crate::turn::QuarterTurn;
 
 const MODEL_FLOATS: usize = 5;
 const PART_FLOATS: usize = 6;
+const PER_LDU: f64 = SIXTEENTHS_PER_LDU as f64;
+
+fn blocked_span(low: f64, high: f64, beside_plate: bool) -> (i32, i32) {
+    let (low, high) = if beside_plate {
+        (
+            (low_sixteenths(low) / PER_LDU).floor(),
+            (high_sixteenths(high) / PER_LDU).ceil(),
+        )
+    } else {
+        (low.ceil(), high.floor())
+    };
+    (low as i32, high as i32)
+}
 
 pub fn footing(input: &[f64]) -> Option<Vec<BoxLdu>> {
     let (&top, mut rest) = input.split_first()?;
@@ -39,11 +53,14 @@ pub fn footing(input: &[f64]) -> Option<Vec<BoxLdu>> {
             let az = z - sin * min_x + cos * min_z;
             let bx = x + cos * max_x + sin * max_z;
             let bz = z - sin * max_x + cos * max_z;
+            let beside_plate = low_sixteenths(y + min_y) < top * PER_LDU;
+            let (min_x, max_x) = blocked_span(ax.min(bx), ax.max(bx), beside_plate);
+            let (min_z, max_z) = blocked_span(az.min(bz), az.max(bz), beside_plate);
             let block = BoxLdu {
-                min_x: ax.min(bx) as i32,
-                min_z: az.min(bz) as i32,
-                max_x: ax.max(bx) as i32,
-                max_z: az.max(bz) as i32,
+                min_x,
+                min_z,
+                max_x,
+                max_z,
             };
             if seen.insert((block.min_x, block.min_z, block.max_x, block.max_z)) {
                 blocked.push(block);
@@ -78,6 +95,31 @@ mod tests {
             footing(&input),
             Some(vec![rect(80, 160, 120, 240), rect(90, 140, 110, 160)])
         );
+    }
+
+    #[test]
+    fn keeps_a_round_brick_a_hair_over_its_stud_lines_to_its_own_studs_on_every_side() {
+        let round_brick = [-20.0005, 0.0, -20.0005, 20.0005, 24.0, 20.0005];
+        for at in [-100.0, 100.0] {
+            let input = [&[0.0, at, 0.0, at, 0.0, 1.0][..], &round_brick].concat();
+            let own = at as i32;
+            assert_eq!(
+                footing(&input),
+                Some(vec![rect(own - 20, own - 20, own + 20, own + 20)])
+            );
+        }
+    }
+
+    #[test]
+    fn a_turned_brick_poking_over_its_stud_lines_stops_a_flat_plate_but_no_baseplate_under_it() {
+        let turned_brick = [-20.6, 0.0, -20.6, 20.6, 24.0, 20.6];
+        for (plate_top, reach) in [(0.0, 20), (8.0, 21)] {
+            let input = [&[plate_top, 0.0, 0.0, 0.0, 0.0, 1.0][..], &turned_brick].concat();
+            assert_eq!(
+                footing(&input),
+                Some(vec![rect(-reach, -reach, reach, reach)])
+            );
+        }
     }
 
     #[test]

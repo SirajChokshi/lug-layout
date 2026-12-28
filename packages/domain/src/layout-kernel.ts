@@ -54,7 +54,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 158;
+export const LAYOUT_PROTOCOL = 159;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const COVER_LOAD_SEAMS = 10;
@@ -296,6 +296,7 @@ export interface TilingInput {
   readonly limit: number;
   readonly tops?: TilingTops;
   readonly footing?: ArrayLike<number>;
+  readonly outlines?: ArrayLike<number>;
 }
 
 export interface TilingCover {
@@ -7531,7 +7532,7 @@ export class LayoutKernel {
   }
 
   tilingFill(input: TilingInput, into: TilingCover): void {
-    const { held, regions, blocked, plates, excluded, limit, tops, footing } = input;
+    const { held, regions, blocked, plates, excluded, limit, tops, footing, outlines } = input;
     const regionCount = regions.length / TILING_BOX_WORDS;
     const blockedCount = blocked.length / TILING_BOX_WORDS;
     const plateCount = plates.length / TILING_PLATE_WORDS;
@@ -7561,10 +7562,12 @@ export class LayoutKernel {
       for (let i = 0; i < list.length; i++) words[w++] = list[i] ?? 0;
     }
     const footingCount = footing?.length ?? 0;
-    if (footing && footingCount > 0) {
-      const floatsAt = this.stageFloats(footingCount);
+    const outlineCount = outlines?.length ?? 0;
+    if (footingCount + outlineCount > 0) {
+      let floatsAt = this.stageFloats(footingCount + outlineCount);
       const floats = this.floatView;
-      for (let i = 0; i < footingCount; i++) floats[floatsAt + i] = footing[i] ?? 0;
+      for (let i = 0; i < footingCount; i++) floats[floatsAt++] = footing?.[i] ?? 0;
+      for (let i = 0; i < outlineCount; i++) floats[floatsAt++] = outlines?.[i] ?? 0;
     }
     const count = this.roads(
       this.exports.brr_layout_tiling_fill(
@@ -7574,6 +7577,7 @@ export class LayoutKernel {
         excludedCount,
         limit,
         footingCount,
+        outlineCount,
       ),
     );
     const out = this.outSignedWords();

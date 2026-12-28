@@ -47391,11 +47391,15 @@ it.each([
   120_000,
 );
 
-async function tablesFilled(editor: IEditor, frame: () => Promise<void>): Promise<void> {
+async function tablesFilled(
+  editor: IEditor,
+  frame: () => Promise<void>,
+  before: EditorSnapshot["lastFill"] = null,
+): Promise<void> {
   await vi.waitFor(
     async () => {
       await frame();
-      expect(editor.snapshot().lastFill).not.toBeNull();
+      expect(editor.snapshot().lastFill).not.toBe(before);
     },
     { timeout: 30_000 },
   );
@@ -47422,41 +47426,126 @@ function platesOnTable(editor: IEditor) {
     .filter((pose) => pose.ref.startsWith("ldraw:"));
 }
 
-it("lays a baseplate refused at one table corner at the other corner, fills around the refused spot with smaller plates, and says why", async () => {
-  const { editor, catalog, table, frame } = await tableUnderOverhang();
-  await chosen(editor, BASEPLATE);
+it.each([BASEPLATE, "ldraw:3811@4"])(
+  "lays two whole %s plates on a table under a stair of my bricks that climbs in over its edge, refusing nothing",
+  async (plate) => {
+    const { editor, catalog, table, frame } = await tableUnderOverhang();
+    await loadCatalogItem(catalog, plate);
+    await chosen(editor, plate);
 
-  editor.fillTables(0);
-  await tablesFilled(editor, frame);
-  const plates = platesOnTable(editor);
-  const cover = tableCover(editor, catalog, [table]);
-  const lastFill = editor.snapshot().lastFill;
+    editor.fillTables(0);
+    await tablesFilled(editor, frame);
 
-  expect(plates.filter((p) => p.ref === BASEPLATE)).toEqual([{ ref: BASEPLATE, x: 960, z: 320 }]);
-  expect(plates.filter((p) => p.x < 640).map((p) => p.ref)).toEqual([
-    "ldraw:3857@2",
-    "ldraw:3857@2",
-  ]);
-  expect(lastFill?.reason).toMatch(/overlaps brick-2x4/u);
-  expect(lastFill?.leftovers?.bareStuds).toBe(cover.bare);
-}, 120_000);
+    expect(platesOnTable(editor)).toEqual([
+      { ref: plate, x: 320, z: 320 },
+      { ref: plate, x: 960, z: 320 },
+    ]);
+    expect(editor.snapshot().lastFill).toMatchObject({
+      placed: 2,
+      refused: 0,
+      reason: null,
+      leftovers: { bareStuds: tableCover(editor, catalog, [table]).bare },
+    });
+  },
+  120_000,
+);
 
-it("counts the stud a refused spot blocks among the studs left bare when no plate fits there", async () => {
-  const { editor, catalog, table, frame } = await tableUnderOverhang();
-  await loadCatalogItem(catalog, "ldraw:3811@4");
-  await chosen(editor, "ldraw:3811@4");
+const SMALLEST_BASEPLATES_STUDS = [
+  [8, 16],
+  [16, 8],
+] as const;
 
-  editor.fillTables(0);
-  await tablesFilled(editor, frame);
-  const lastFill = editor.snapshot().lastFill;
-  const laid = platesOnTable(editor);
+function roomForAPlate(
+  editor: IEditor,
+  catalog: Pick<IPlaceableCatalog, "placeables">,
+  table: LduRect,
+  standing: ReadonlyArray<LduRect>,
+): string | null {
+  const { refs, placements } = editor.dump();
+  const { refId, x, z, rot } = placements;
+  const laid = refId.flatMap((ref, i) => {
+    const placeable = catalog.placeables()[ref];
+    return placeable && refs[ref]?.startsWith("ldraw:")
+      ? [posedBox(placeable.box, x[i] ?? 0, z[i] ?? 0, 0, rot[i] ?? 0)]
+      : [];
+  });
+  const taken = [...laid, ...standing];
+  const wide = (table.maxX - table.minX) / STUD_LDU;
+  const deep = (table.maxZ - table.minZ) / STUD_LDU;
+  const open = Array.from({ length: wide * deep }, (_, stud) => {
+    const minX = table.minX + (stud % wide) * STUD_LDU;
+    const minZ = table.minZ + Math.floor(stud / wide) * STUD_LDU;
+    return !taken.some(
+      (box) =>
+        minX < box.maxX &&
+        box.minX < minX + STUD_LDU &&
+        minZ < box.maxZ &&
+        box.minZ < minZ + STUD_LDU,
+    );
+  });
+  for (const [across, along] of SMALLEST_BASEPLATES_STUDS) {
+    for (let left = 0; left + across <= wide; left++) {
+      for (let top = 0; top + along <= deep; top++) {
+        const fits = Array.from({ length: across * along }, (_, stud) => stud).every(
+          (stud) => open[(top + Math.floor(stud / across)) * wide + left + (stud % across)],
+        );
+        if (fits) return `${across} x ${along} studs at ${left}, ${top}`;
+      }
+    }
+  }
+  return null;
+}
 
-  expect(laid).toEqual([]);
-  expect(lastFill?.leftovers?.bareStuds).toBe(
-    ((table.maxX - table.minX) / STUD_LDU) * ((table.maxZ - table.minZ) / STUD_LDU),
-  );
-  expect(lastFill?.reason).toMatch(/overlaps brick-2x4/u);
-}, 120_000);
+it.each([
+  { board: "3857.dat", pillarsAcross: 140, x: -100, z: 260 },
+  { board: "3811.dat", pillarsAcross: 300, x: 200, z: 120 },
+])(
+  "one press of Fill tables lays every plate that fits round and under my raised $board board at $x, $z",
+  async ({ board, pillarsAcross, x, z }) => {
+    const { editor, backend, catalog, container, frame } = await startMilsEditor();
+    const table = { minX: -640, minZ: -640, maxX: 960, maxZ: 960 };
+    container.get(PLAN_SERVICE).drawTable(table);
+    const pillars = [-280, 280].flatMap((px) =>
+      [-pillarsAcross, pillarsAcross].map((pz) => ({ px, pz })),
+    );
+    const model = await importUserFile(
+      editor,
+      "my-raised-board.ldr",
+      usersBricks("my-raised-board.ldr", [
+        `1 2 0 0 0 1 0 0 0 1 0 0 0 1 ${board}`,
+        ...pillars.flatMap(({ px, pz }) =>
+          [4, 28, 52].map((y) => `1 7 ${px} ${y} ${pz} 1 0 0 0 1 0 0 0 1 3001.dat`),
+        ),
+      ]),
+    );
+    expect(await placer(editor, backend)(model, x, z)).toMatchObject({ placements: 1 });
+    await chosen(editor, BASEPLATE);
+
+    editor.fillTables(0);
+    await tablesFilled(editor, frame);
+    const first = editor.snapshot().lastFill;
+    const room = roomForAPlate(
+      editor,
+      catalog,
+      table,
+      pillars.map(({ px, pz }) => ({
+        minX: x + px - 40,
+        minZ: z + pz - 20,
+        maxX: x + px + 40,
+        maxZ: z + pz + 20,
+      })),
+    );
+    editor.fillTables(0);
+    await tablesFilled(editor, frame, first);
+
+    expect({
+      refused: first?.refused,
+      room,
+      laidBySecondPress: editor.snapshot().lastFill?.placed,
+    }).toEqual({ refused: 0, room: null, laidBySecondPress: 0 });
+  },
+  120_000,
+);
 
 it.each([
   {
@@ -47501,6 +47590,110 @@ it.each([
   },
   120_000,
 );
+
+it.each([
+  {
+    beside: "the curved track I laid on the bare table",
+    build: ({ editor, backend }: Awaited<ReturnType<typeof startMilsEditor>>) => {
+      const { pieces } = trackDrawer(editor, backend)([-500, -200], [500, 200]);
+      expect(pieces).toBeGreaterThan(0);
+    },
+  },
+  {
+    beside: "my bricks turned 30 degrees, 0.6 LDU over their stud lines",
+    build: async ({ editor, backend }: Awaited<ReturnType<typeof startMilsEditor>>) => {
+      const cos = Math.cos(Math.PI / 6);
+      const sin = Math.sin(Math.PI / 6);
+      const outer = 160.6 - (40 * cos + 20 * sin);
+      const turned = [cos, 0, sin, 0, 1, 0, -sin, 0, cos].map((term) => term.toFixed(6)).join(" ");
+      const bricks = await importUserFile(
+        editor,
+        "my-turned-bricks.ldr",
+        usersBricks("my-turned-bricks.ldr", [
+          "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+          `1 4 ${outer} 0 0 ${turned} 3001.dat`,
+          `1 4 ${-outer} 0 0 ${turned} 3001.dat`,
+        ]),
+      );
+      expect(await placer(editor, backend)(bricks, 0, 0)).toMatchObject({ placements: 1 });
+    },
+  },
+])(
+  "one press of Fill tables lays my own flat plates right up to $beside",
+  async ({ build }) => {
+    const started = await startMilsEditor();
+    const { editor, container, frame } = started;
+    container.get(PLAN_SERVICE).drawTable({ minX: -640, minZ: -320, maxX: 640, maxZ: 320 });
+    await build(started);
+    const plate = await importUserFile(
+      editor,
+      "my-6x16-plate.ldr",
+      usersBricks("my-6x16-plate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3027.dat"]),
+    );
+    await importUserFile(
+      editor,
+      "my-1x2-plate.ldr",
+      usersBricks("my-1x2-plate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3023.dat"]),
+    );
+    await chosen(editor, plate);
+
+    editor.fillTables(0);
+    await tablesFilled(editor, frame);
+    const first = editor.snapshot().lastFill;
+    editor.fillTables(0);
+    await tablesFilled(editor, frame, first);
+
+    expect({
+      laid: (first?.placed ?? 0) > 0,
+      refused: first?.refused,
+      reason: first?.reason,
+      laidBySecondPress: editor.snapshot().lastFill?.placed,
+    }).toEqual({ laid: true, refused: 0, reason: null, laidBySecondPress: 0 });
+  },
+  120_000,
+);
+
+it("fills my own 635 mm wide table to its edge and out to a 5 mm overhang limit, where whole plates just fit", async () => {
+  const { editor, catalog, container, frame } = await startEditor([]);
+  const plans = container.get(PLAN_SERVICE);
+  const table = { minX: 0, minZ: 0, maxX: lduFromMm(635), maxZ: 32 * STUD_LDU };
+  const { planId } = plans.drawTable(table);
+  plans.updatePlan(planId, { maxOverhangMm: 5 });
+  await chosen(editor, BASEPLATE);
+
+  editor.fillTables(0);
+  await tablesFilled(editor, frame);
+
+  expect({
+    bare: tableCover(editor, catalog, [table]).bare,
+    reported: editor.snapshot().lastFill?.leftovers?.bareStuds,
+  }).toEqual({ bare: 0, reported: 0 });
+}, 120_000);
+
+it("fills the 8-stud strip on each side of my round tower", async () => {
+  const { editor, backend, container, frame } = await startMilsEditor();
+  container
+    .get(PLAN_SERVICE)
+    .drawTable({ minX: 0, minZ: 0, maxX: 18 * STUD_LDU, maxZ: 16 * STUD_LDU });
+  const tower = await importUserFile(
+    editor,
+    "my-round-tower.ldr",
+    usersBricks(
+      "my-round-tower.ldr",
+      [0, 24, 48].map((y) => `1 7 0 ${y} 0 1 0 0 0 1 0 0 0 1 3941.dat`),
+    ),
+  );
+  await placer(editor, backend)(tower, 180, 160);
+  await chosen(editor, BASEPLATE);
+
+  editor.fillTables(0);
+  await tablesFilled(editor, frame);
+
+  expect(platesOnTable(editor).toSorted((a, b) => a.x - b.x)).toEqual([
+    { ref: "ldraw:3865@2", x: 80, z: 160 },
+    { ref: "ldraw:3865@2", x: 280, z: 160 },
+  ]);
+}, 120_000);
 
 it("covers two overlapping tables once each", async () => {
   const { editor, catalog, container } = await startEditor([]);
