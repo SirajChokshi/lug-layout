@@ -516,6 +516,7 @@ export class TrainPlay implements ITrainPlay {
   private looping = false;
   private lastStatusMs = 0;
   private lastStepMs = 0;
+  private engineSession = -1;
   private lastTick = NO_TICK;
   private silentMs = 0;
   private readonly riding = new RidingCamera();
@@ -570,7 +571,9 @@ export class TrainPlay implements ITrainPlay {
     this.editorCamera.subscribeFraming(() => this.setCamera("free"));
     this.editor.subscribe(() => this.followStations());
     this.editor.onWorldClosed(() => this.stop());
-    this.sim.onStopped((error) => this.fail(error));
+    this.sim.onStopped((error) => {
+      if (this.engineSession === this.session) this.fail(error);
+    });
   }
 
   subscribe(listener: () => void): () => void {
@@ -761,6 +764,7 @@ export class TrainPlay implements ITrainPlay {
     const savedSignals = this.editor.signals();
     const layout = await this.engine.module("layout");
     if (session !== this.session) return false;
+    this.engineSession = session;
     const loaded = await this.sim.load({
       ...(layout ? { layout } : {}),
       graph: simTopology(rails.graph),
@@ -1051,6 +1055,8 @@ export class TrainPlay implements ITrainPlay {
         this.layout = result.layout;
         this.linesKey = "";
         this.update({
+          driven:
+            this.running[this.state.driven]?.active === false ? command.train : this.state.driven,
           targetLduPerS: 0,
           autopilot: "off",
           notice: null,

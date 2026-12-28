@@ -1145,7 +1145,7 @@ export class OfflinePreparation implements IOfflinePreparation {
       const current = editor.snapshot();
       if (
         current.world !== null &&
-        !current.readOnly &&
+        (!current.readOnly || current.status === "stopped") &&
         (current.unsavedEdits || current.world.save !== "saved")
       ) {
         await editor.saveWorld();

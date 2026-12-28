@@ -507,6 +507,7 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
             type="button"
             className="play-primary"
             data-action="restart-play"
+            disabled={editorSnapshot.status === "stopped" || editorSnapshot.status === "error"}
             onClick={() => void play.start()}
           >
             Start Play again

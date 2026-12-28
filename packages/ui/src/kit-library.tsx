@@ -113,6 +113,7 @@ export const KitLibrary = memo(function KitLibrary({ editor, snapshot }: KitLibr
                     data-action="open-kit"
                     aria-label={`Open ${kit.name} as a world`}
                     title="Open as a world"
+                    disabled={snapshot.status === "stopped"}
                     onClick={() => void editor.openKit(kit.id)}
                   >
                     Open
