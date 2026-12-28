@@ -51,6 +51,7 @@ The solver can't unroll these, so native tests compare them with a slow, direct 
 | The way up a tipped part takes, `brick-layout/tests/tip.rs` | Counting joins at every origin of all 24 orientations | 400 random placements. Which of several equally good ways up is taken isn't checked |
 | Which outline blocks a track piece, `brick-track/tests/closure.rs` | The area it shares with every outline | 6,000 random pieces |
 | Runs that close a gap, `brick-track/tests/closure.rs` | Trying every run of up to seven pieces | 500 random scenes with obstacles, and 40 with longer runs compared by piece count |
+| Runs that close a gap past models that are asked about, `brick-track/tests/closing.rs` | Trying every run up to five pieces longer than the shortest, of up to 17 pieces | 252 random gaps, asked about again as up to two things are put in the way |
 | Connectors read from part files, `brick-extract/tests/shadow_snaps.rs` | Placing each line's connectors one by one, in integers | 1,000 random libraries of five files: nested parts, includes, clears, grids, mirrored and stretched placements |
 
 ## What is not proven

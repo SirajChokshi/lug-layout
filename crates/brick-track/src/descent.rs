@@ -188,6 +188,7 @@ mod tests {
             min_length_ldu: 320.0,
             basis_x,
             basis_z,
+            pieces_left: Default::default(),
         }
     }
 

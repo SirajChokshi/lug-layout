@@ -28,6 +28,7 @@ pub mod network;
 pub mod outer_loop;
 #[cfg(feature = "joints")]
 mod piece_outline;
+mod pieces_left;
 #[cfg(feature = "facts")]
 pub mod pier_course;
 pub mod plan_room;

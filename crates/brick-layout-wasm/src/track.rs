@@ -214,6 +214,7 @@ fn kit_of(floats: &[f64], lengths: &[u32], frames: usize) -> Option<KitFrames> {
         min_length_ldu: header[1],
         basis_x: coefficients(&header[2..])?,
         basis_z: coefficients(&header[2 + COEFFICIENTS..])?,
+        pieces_left: Default::default(),
     })
 }
 
