@@ -102,6 +102,7 @@ export const LAYOUT_ASK = {
   trackSnapOver: 44,
   roadCrossing: 45,
   joinedComponents: 46,
+  standsLifting: 47,
   raySeats: 49,
   groupCheck: 50,
   groupAccepts: 51,

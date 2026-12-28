@@ -151,8 +151,7 @@ pub(crate) fn report(out: &mut Vec<u32>, error: BodyError) -> i32 {
     }
 }
 
-#[cfg(test)]
-fn push_hit(out: &mut Vec<u32>, hit: &OverlapHit) {
+pub(crate) fn push_hit(out: &mut Vec<u32>, hit: &OverlapHit) {
     out.extend(
         [
             hit.owner,

@@ -54,7 +54,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 164;
+export const LAYOUT_PROTOCOL = 165;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const COVER_LOAD_SEAMS = 10;
@@ -2390,6 +2390,7 @@ const CHECK_OPS: Readonly<Record<CheckOp, number>> = {
 };
 const UNSEATABLE_OP = 3;
 const BOUNDS_MEET_SEAM_OP = 9;
+const BLOCKERS_OP = 10;
 const UNSEATABLE_HEADER = 7;
 const UNSEATABLE_PLACED = 7;
 export const UNSEATABLE_CONNECTOR_FLOATS = 11;
@@ -2436,6 +2437,13 @@ export const CHECK_ANSWER = {
   footing: 3,
   footedBy: 4,
   hit: 5,
+} as const;
+
+export const BLOCKERS_ANSWER = {
+  standsWithout: 0,
+  count: 1,
+  hits: 2,
+  hitWords: 9,
 } as const;
 
 export interface KernelHeldPins {
@@ -7432,6 +7440,18 @@ export class LayoutKernel {
   }
 
   check(op: CheckOp, query: KernelCheckQuery): Int32Array {
+    const status = this.checked(CHECK_OPS[op], query);
+    if (status !== CHECK_ANSWER_WORDS) throw this.failure(status);
+    return this.rows(CHECK_ANSWER_WORDS);
+  }
+
+  blockers(query: KernelCheckQuery): Int32Array {
+    const status = this.checked(BLOCKERS_OP, query);
+    if (status < BLOCKERS_ANSWER.hits) throw this.failure(status);
+    return this.rows(status);
+  }
+
+  private checked(op: number, query: KernelCheckQuery): number {
     const { pose, pins, pluginMates: mates } = query;
     const at = this.reserveWords(CHECK_QUERY_WORDS + mates.count * CHECK_MATE_WORDS);
     const words = this.wordView;
@@ -7465,9 +7485,7 @@ export class LayoutKernel {
       words[w + 1] = mates.partner[k] ?? 0;
       words[w + 2] = mates.partnerInstance[k] ?? 0;
     }
-    const status = this.exports.brr_layout_check(CHECK_OPS[op], mates.count);
-    if (status !== CHECK_ANSWER_WORDS) throw this.failure(status);
-    return this.rows(CHECK_ANSWER_WORDS);
+    return this.exports.brr_layout_check(op, mates.count);
   }
 
   unseatableOwner(

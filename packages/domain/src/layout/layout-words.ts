@@ -27,6 +27,19 @@ export class IdSets {
   next = 0;
 }
 
+export class IdList {
+  readonly ids: number[] = [];
+  count = 0;
+
+  push(id: number): void {
+    this.ids[this.count++] = id;
+  }
+
+  at(k: number): number {
+    return this.ids[k] ?? ABSENT;
+  }
+}
+
 export class LayoutWords {
   words = new Float64Array(INITIAL_WORDS);
   count = 0;
@@ -251,6 +264,12 @@ export class LayoutCursor {
     pool.next = (pool.next + 1) % pool.sets.length;
     if (out.size > 0) out.clear();
     for (let k = 0; k < count; k++) out.add(this.next());
+    return out;
+  }
+
+  idList(out: IdList): IdList {
+    out.count = this.next();
+    for (let k = 0; k < out.count; k++) out.ids[k] = this.next();
     return out;
   }
 

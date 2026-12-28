@@ -5,7 +5,9 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use brick_layout::check::{CheckOp, Checked, Checker, Footing, Support, NO_PLACEMENT};
+use brick_layout::check::{
+    Blockers, CheckOp, CheckQuery, Checked, Checker, Footing, Support, NO_PLACEMENT,
+};
 use brick_layout::solver::Placed;
 use brick_layout::units::{
     PLATE_LDU, PLATE_SIXTEENTHS as PLATE, SIXTEENTHS_PER_LDU, STUD_LDU, STUD_SIXTEENTHS as CELL,
@@ -717,4 +719,56 @@ fn more_joints_win_and_among_as_many_those_made_by_more_of_the_part() {
         let near = joint_near(&mut scene, &mut Walker::default(), along_z(0, 3), 1);
         assert_eq!(near, Some(along_z(chosen, 3)));
     }
+}
+
+#[test]
+fn the_blockers_found_at_once_are_the_ones_found_by_lifting_each_in_turn() {
+    let mut checker = Checker::default();
+    let mut found = [0; 3];
+    for seed in 0..SCENES {
+        let mut random = Random(seed);
+        let mut scene = any_scene(&mut random);
+        for _ in 0..QUESTIONS {
+            scene.held = any_key(&mut random);
+            let pose = any_pose(&mut random);
+            let mut in_turn = Vec::new();
+            loop {
+                let checked = scene.asked(&mut checker, pose, CheckOp::Overlap);
+                scene.lift(Vec::new());
+                if !checked.blocked {
+                    break;
+                }
+                in_turn.push(checked.hit);
+                let lifted = |placed: &&Placed| in_turn.iter().any(|hit| hit.owner == placed.owner);
+                scene.lift(scene.placed.iter().filter(lifted).copied().collect());
+            }
+            let joins = scene.joins(pose);
+            let query = CheckQuery {
+                solver_part: scene.held,
+                body: scene.held.0,
+                rest_part: scene.held,
+                pose,
+                table_y_plates: TABLE,
+                moving: None,
+                plugin_votes: joins.len() as u32,
+                plugin_mates: &joins,
+                pins: scene.pins(),
+            };
+            let at_once = checker.blockers(&mut scene.worlds(), &query).unwrap();
+            let expected = Blockers {
+                found: &in_turn,
+                stands_without: pose.y_plates == TABLE,
+            };
+            if at_once == Blockers::default() && !in_turn.is_empty() {
+                assert!(
+                    scene.worlds().bodies.zones_hang_on_order(),
+                    "seed {seed}: {pose:?}"
+                );
+                continue;
+            }
+            assert_eq!(at_once, expected, "seed {seed}: {pose:?}");
+            found[in_turn.len().min(2)] += 1;
+        }
+    }
+    assert!(found.iter().all(|&times| times > 1_000), "{found:?}");
 }

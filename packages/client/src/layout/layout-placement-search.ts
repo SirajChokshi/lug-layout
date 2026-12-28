@@ -1,4 +1,5 @@
 import {
+  type IdList,
   LAYOUT_ASK,
   LAYOUT_EDIT,
   readModelJobs,
@@ -112,6 +113,14 @@ export interface IPlacementSearch {
     body: PlacementBody,
     pose: LatticePose,
     tableYPlates: number,
+    overlap: OverlapHit,
+  ): boolean;
+  standsLifting(
+    body: PlacementBody,
+    pose: LatticePose,
+    tableYPlates: number,
+    liftableTopLdu: number,
+    lifted: IdList,
     overlap: OverlapHit,
   ): boolean;
   revision(): number;
@@ -638,6 +647,24 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     const accepted = answer.next() === 1;
     answer.overlap(overlap);
     return accepted;
+  }
+
+  standsLifting(
+    body: PlacementBody,
+    pose: LatticePose,
+    tableYPlates: number,
+    liftableTopLdu: number,
+    lifted: IdList,
+    overlap: OverlapHit,
+  ): boolean {
+    const words = this.posed(this.bodyId(body), pose);
+    words.push(tableYPlates);
+    words.push(liftableTopLdu);
+    const answer = this.link.ask(LAYOUT_ASK.standsLifting);
+    const stands = answer.next() === 1;
+    answer.idList(lifted);
+    answer.overlap(overlap);
+    return stands;
   }
 
   revision(): number {
