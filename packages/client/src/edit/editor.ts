@@ -14187,7 +14187,7 @@ export class Editor implements IEditor, IEditedWorld {
     const held = this.frameVariants.sourceOf(placeable.id);
     const family = this.tippedFrom.get(held);
     const source = family?.source ?? held;
-    const tipping = family?.model ?? model;
+    const tipping = this.connected.get(source)?.model ?? family?.model ?? model;
     if (this.keepsUpright(placeable, model)) return false;
     const wanted = this.wantedTip(source, tipping);
     if (wanted === (family?.orientation ?? UPRIGHT)) {
