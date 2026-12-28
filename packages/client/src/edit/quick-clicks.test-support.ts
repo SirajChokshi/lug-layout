@@ -18,6 +18,7 @@ import {
   LAYER_SERVICE,
   LAYOUT_DRIVE,
   LAYOUT_WORKER,
+  PALETTE_DRAG,
   PLAN_SERVICE,
   SIM_WORKER_FACTORY,
   TRAIN_PLAY,
@@ -92,6 +93,7 @@ export class Builder {
   private readonly notLoaded = new Set<string>();
   private readonly items: string[] = [];
   private placedItem: string | null = null;
+  private kit: string | null = null;
   private holding = false;
   private started: Editor | null = null;
   private bound: Container | null = null;
@@ -152,6 +154,15 @@ export class Builder {
     const item = this.items[part];
     if (item === undefined) throw new Error(`the builder has no part ${part}`);
     return item;
+  }
+
+  dragOut(part: number): (to?: readonly [number, number]) => void {
+    const drag = this.container.get(PALETTE_DRAG);
+    drag.start(this.item(part));
+    return (to) => {
+      if (to !== undefined) drag.drop(...this.ndcOf(...to), 0);
+      drag.end();
+    };
   }
 
   key(key: string, ctrlKey = false): void {
@@ -230,9 +241,28 @@ export class Builder {
       "0 FILE piece.ldr",
       ...piece,
     ]);
+    this.kit = kit;
     const picked = await this.editor.pickSetPiece(kit, "piece.ldr");
     if (picked.kind !== "added") throw new Error("the kit has no such piece");
     return picked.item;
+  }
+
+  pickWhileItLoads(): () => Promise<void> {
+    const { editor, kit } = this;
+    if (kit === null) throw new Error("the builder has no kit");
+    const loaded = Promise.withResolvers<void>();
+    const load = editor["wholeFileOf"].bind(editor);
+    editor["wholeFileOf"] = async (...asked) => {
+      await loaded.promise;
+      return load(...asked);
+    };
+    const picked = editor.pickSetPiece(kit, "piece.ldr");
+    return async () => {
+      loaded.resolve();
+      await picked;
+      editor["wholeFileOf"] = load;
+      await (this.holding ? this.pump() : this.settled());
+    };
   }
 
   private loadLate(): void {

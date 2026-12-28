@@ -46,6 +46,7 @@ export class PaletteDrag implements IPaletteDrag {
       | "onWorldClosed"
       | "chooseItem"
       | "heldMark"
+      | "pickFor"
       | "restoreHeld"
       | "setMeasuring"
       | "setTableTool"
@@ -60,12 +61,12 @@ export class PaletteDrag implements IPaletteDrag {
 
   start(item: string): void {
     this.begin(item);
-    this.editor.chooseItem(item);
+    this.editor.pickFor(() => this.editor.chooseItem(item));
   }
 
   startPick(pick: () => Promise<boolean>): void {
     const session = this.begin(null);
-    void pick().then((picked) => this.picked(session, picked));
+    void this.editor.pickFor(pick).then((picked) => this.picked(session, picked));
   }
 
   drop(ndcX: number, ndcY: number, eventTimeMs: number): void {
@@ -122,6 +123,7 @@ export class PaletteDrag implements IPaletteDrag {
     if (session.item === null) {
       if (this.session === session) this.session = null;
       if (this.held?.session === session) this.landHeld(session);
+      this.editor.restoreHeld(session.activeBefore, session.heldMark, session.activeBefore);
     } else if (ended) this.restore(session);
     else if (this.loaded(session)) this.landHeld(session);
   }
@@ -157,7 +159,6 @@ export class PaletteDrag implements IPaletteDrag {
   }
 
   private restore(finished: DragSession): void {
-    if (finished.activeBefore !== finished.item)
-      this.editor.restoreHeld(finished.activeBefore, finished.heldMark);
+    this.editor.restoreHeld(finished.activeBefore, finished.heldMark, finished.item);
   }
 }
