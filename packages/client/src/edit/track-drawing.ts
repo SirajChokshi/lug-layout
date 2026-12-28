@@ -335,7 +335,14 @@ import {
   type PieceFit,
 } from "./track-extension.ts";
 import { LoopCloser, type LoopCloserSite, type LoopClosure } from "./loop-closer.ts";
-import { pieceRelativePose } from "./group-transform.ts";
+import {
+  piecePose,
+  pieceRelativePose,
+  turnableRun,
+  type PiecePose,
+  type RunOffset,
+  type TurnableRun,
+} from "./group-transform.ts";
 import {
   NO_FIT_MISS,
   NO_REPLACEMENTS,
@@ -1105,7 +1112,8 @@ interface RaisedBlock {
 
 export interface LiftedPiece {
   readonly piece: number;
-  readonly pose: Pose16;
+  readonly pose: PiecePose;
+  readonly frame?: TrackFrame;
   readonly yPlates: number;
   readonly rise: number;
   readonly color: number | null;
@@ -1999,25 +2007,13 @@ function rampShear(placed: Placed): RampShear | null {
 
 const RESTORED_FRAME_BASE = 1 << 30;
 
-function restoredFrame(
-  known: Map<string, TrackFrame>,
-  offset: { readonly xLdu: number; readonly zLdu: number },
-): TrackFrame {
-  const key = `${offset.xLdu},${offset.zLdu}`;
-  let frame = known.get(key);
-  if (!frame) {
-    frame = { id: RESTORED_FRAME_BASE + known.size, xLdu: offset.xLdu, zLdu: offset.zLdu };
-    known.set(key, frame);
-  }
-  return frame;
+function runKey({ xLdu, zLdu }: RunOffset): string {
+  return `${xLdu},${zLdu}`;
 }
 
-function heldFrameOf(held: ReadonlyArray<FramedTrackPiece>, frame: TrackFrame): TrackFrame | null {
-  if (frame.id < RESTORED_FRAME_BASE) return null;
-  const piece = held.find(
-    (candidate) => candidate.frame.xLdu === frame.xLdu && candidate.frame.zLdu === frame.zLdu,
-  );
-  return piece?.frame ?? null;
+function inSameRun(run: TrackFrame, other: TrackFrame): boolean {
+  if (run.id < RESTORED_FRAME_BASE) return run.id === other.id;
+  return run.xLdu === other.xLdu && run.zLdu === other.zLdu;
 }
 
 function framedLdu(pose: Pose16, frame: TrackFrame): { readonly x: number; readonly z: number } {
@@ -2322,6 +2318,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private combined: TrackLayout;
   private readonly placements = new TrackPlacements();
   private readonly placementEnds = new PlacementEnds();
+  private readonly restoredFrames = new Map<string, TrackFrame>();
+  private readonly turnableRuns = new Map<string, TurnableRun>();
   private readonly placementBands = new PlacementBands((entry) => this.measureBand(entry));
   private wholeReach: WholeReach | null = null;
   private readonly supportReach = new SupportReach((entry, support) =>
@@ -3164,8 +3162,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     held: ReadonlyArray<FramedTrackPiece>,
   ): DrawnTrack {
     const layout = new TrackLayout(this.pieceSpecs);
-    for (const { piece, pose, yPlates, rise, frame } of laid)
-      layout.place(piece, pose, yPlates, rise, frame && (heldFrameOf(held, frame) ?? frame));
+    const frames = this.adoptedFrames(laid, held);
+    laid.forEach(({ piece, pose, yPlates, rise }, p) =>
+      layout.place(piece, pose, yPlates, rise, frames.get(p)),
+    );
     for (const { catalogIndex, placement, yPlates, frame } of held)
       layout.place(catalogIndex, placement, yPlates, 0, frame);
     return this.playTrackOn(layout, TrackGraph.of(layout, this.kernel));
@@ -3556,7 +3556,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   pieceEndsAt(catalogIndex: number, pose: Pose16, yPlates: number, rise: number): TrackEnd[] {
-    const spec = this.combined.pieces[catalogIndex];
+    const spec = this.pieceSpecs[catalogIndex];
     if (!spec) throw new RangeError(`track piece ${catalogIndex} is not in the piece table`);
     const placement = { piece: catalogIndex, pose, yPlates, rise, frame: WORLD_TRACK_FRAME };
     return pieceEnds(spec, placement).ends.map((end) => ({
@@ -3733,26 +3733,112 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.recomputeEnds();
   }
 
-  private adoptHeldFrames(): void {
-    for (let p = 0; p < this.layout.count; p++) {
-      const frame = this.layout.frame(p);
-      const held = heldFrameOf(this.held, frame);
-      if (!held) continue;
-      const at = this.laidPiece(p);
-      this.layout.remove(p);
-      this.layout.insert(
-        p,
-        at.piece,
-        at.pose,
-        at.yPlates,
-        at.rise,
-        held,
-        at.layer,
-        at.group,
-        at.color,
-      );
-      this.placements.replace(p, contentOf(this.layout, p));
+  runFrame(offset: RunOffset | undefined): TrackFrame {
+    if (!offset) return WORLD_TRACK_FRAME;
+    const key = runKey(offset);
+    let frame = this.restoredFrames.get(key);
+    if (!frame) {
+      const { xLdu, zLdu } = offset;
+      frame = { id: RESTORED_FRAME_BASE + this.restoredFrames.size, xLdu, zLdu };
+      this.restoredFrames.set(key, frame);
     }
+    return frame;
+  }
+
+  piecePose({ pose, frame }: Pick<TrackPieceAt, "pose" | "frame">): PiecePose {
+    if (!frame) return pose;
+    const key = runKey(frame);
+    let run = this.turnableRuns.get(key);
+    if (!run) {
+      run = turnableRun(this.engine().everyTurn(frame.xLdu, frame.zLdu));
+      this.turnableRuns.set(key, run);
+    }
+    return piecePose(pose, run);
+  }
+
+  private adoptHeldFrames(): void {
+    const laid: TrackPieceAt[] = [];
+    for (let p = 0; p < this.layout.count; p++) {
+      if (this.layout.frame(p).id !== WORLD_TRACK_FRAME.id) laid.push(this.laidPiece(p));
+    }
+    if (laid.length === 0) return;
+    const moving = [...this.adoptedFrames(laid, this.held)]
+      .map(([k, frame]) => [laid[k]?.index ?? k, frame] as const)
+      .filter(([p, frame]) => this.layout.frame(p).id !== frame.id);
+    for (const [p, frame] of moving) this.reframe(p, this.runFrame(frame));
+    for (const [p, frame] of moving) this.reframe(p, frame);
+  }
+
+  private adoptedFrames(
+    laid: ReadonlyArray<TrackPieceAt>,
+    held: ReadonlyArray<FramedTrackPiece>,
+  ): ReadonlyMap<number, TrackFrame> {
+    const adopted = new Map<number, TrackFrame>();
+    const loose = new Map<number, ReadonlyArray<string>>();
+    const laidAt = new Map<string, number[]>();
+    laid.forEach(({ piece, pose, yPlates, rise, frame }, p) => {
+      if (!frame) return;
+      const ends = this.runEnds(frame, piece, pose, yPlates, rise);
+      loose.set(
+        p,
+        ends.map(({ faces }) => faces),
+      );
+      for (const { key } of ends) laidAt.set(key, [...(laidAt.get(key) ?? []), p]);
+    });
+    if (loose.size === 0) return adopted;
+    const runs = held.filter((piece) => piece.frame.id !== WORLD_TRACK_FRAME.id);
+    for (const { frame, catalogIndex, placement, yPlates } of runs) {
+      const reached = this.runEnds(frame, catalogIndex, placement, yPlates, 0).map(
+        ({ faces }) => faces,
+      );
+      for (const key of reached) {
+        for (const p of laidAt.get(key) ?? []) {
+          reached.push(...(loose.get(p) ?? []));
+          if (loose.delete(p)) adopted.set(p, frame);
+        }
+      }
+    }
+    for (const p of loose.keys()) {
+      const own = laid[p]?.frame ?? WORLD_TRACK_FRAME;
+      const run = runs.find(({ frame }) => runKey(frame) === runKey(own));
+      adopted.set(p, run?.frame ?? this.runFrame(own));
+    }
+    return adopted;
+  }
+
+  private runEnds(
+    frame: TrackFrame,
+    piece: number,
+    pose: Pose16,
+    yPlates: number,
+    rise: number,
+  ): ReadonlyArray<{ readonly key: string; readonly faces: string }> {
+    return this.pieceEndsAt(piece, pose, yPlates, rise).map((end) => {
+      const at = `${runKey(frame)}@${endKeyOf(end.pose, end.yPlates)}`;
+      const { heading } = end.pose;
+      return {
+        key: `${at}@${normalizeHeading16(heading)}`,
+        faces: `${at}@${normalizeHeading16(heading + HALF_TURN_16)}`,
+      };
+    });
+  }
+
+  private reframe(p: number, frame: TrackFrame): void {
+    if (this.layout.frame(p).id === frame.id) return;
+    const at = this.laidPiece(p);
+    this.layout.remove(p);
+    this.layout.insert(
+      p,
+      at.piece,
+      at.pose,
+      at.yPlates,
+      at.rise,
+      frame,
+      at.layer,
+      at.group,
+      at.color,
+    );
+    this.placements.replace(p, contentOf(this.layout, p));
   }
 
   gappedEnds(): ReadonlySet<number> {
@@ -4296,7 +4382,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   ): boolean {
     const owner = field.solidOwner(blocker);
     const meets = this.modelMeets;
-    if (owner === NO_OBSTACLE || !meets || meets(owner, part, xStuds, zStuds, heading, yPlates)) {
+    if (owner === NO_OBSTACLE || !meets) return false;
+    const { xLdu, zLdu } = field.runFrame;
+    if (meets(owner, part, xStuds + xLdu / STUD_LDU, zStuds + zLdu / STUD_LDU, heading, yPlates)) {
       return false;
     }
     field.pushOwnerIds(owner, skips);
@@ -5621,8 +5709,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     for (const local of connectors) {
       const end = composePose16(placement, local);
       for (let at = 0; at < graph.endPlacement.length; at++) {
-        if (graph.endFrame[at] !== frame.id || graph.endYPlates[at] !== yPlates) continue;
         const owner = graph.endPlacement[at] ?? 0;
+        if (graph.endYPlates[at] !== yPlates || !inSameRun(frame, combined.frame(owner))) continue;
         if (!posesJoin16(combined.connectorPose(owner, graph.endConnector[at] ?? 0), end)) continue;
         const id = field.pieceOwner(owner);
         if (!joined.includes(id)) joined.push(id);
@@ -5866,8 +5954,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return composePose16(placement, local);
   }
 
-  pieceBox(catalogIndex: number, placement: Pose16, yPlates = GROUND_PLATES, rise = 0): WorldBox {
-    return partBox({ part: this.pieceByIndex(catalogIndex), placement, yPlates, rise });
+  pieceBox(
+    catalogIndex: number,
+    placement: PiecePose,
+    yPlates = GROUND_PLATES,
+    rise = 0,
+    frame = this.runFrame(placement.runFrame),
+  ): WorldBox {
+    return partBox({ part: this.pieceByIndex(catalogIndex), placement, yPlates, rise, frame });
   }
 
   toolPieces(tool: string): ReadonlyArray<ArrangedPiece> {
@@ -5919,14 +6013,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const colorIndex = new Uint16Array(count);
     const matrices = new Float32Array(count * INSTANCE_MATRIX_FLOATS);
     const lift = frame.yPlates * PLATE_LDU;
-    pieces.forEach(({ piece, pose, yPlates, rise, color }, slot) => {
+    pieces.forEach(({ piece, pose, yPlates, rise, color, frame: laid }, slot) => {
       const part = this.pieceByIndex(piece);
       partIndex[slot] = part.partIndex;
       colorIndex[slot] = this.colorIndexOf(part, color);
       const local = pieceRelativePose(pose, frame);
       const placed = { part, placement: local, yPlates, rise };
       const yLdu = part.yLdu + yPlates * PLATE_LDU - lift;
-      writeMatrix(matrices, slot, local, part.piece.partFrame, yLdu, 0, 0, rampShear(placed));
+      const { xLdu, zLdu } = local.runFrame ?? laid ?? WORLD_TRACK_FRAME;
+      const shear = rampShear(placed);
+      writeMatrix(matrices, slot, local, part.piece.partFrame, yLdu, -xLdu, -zLdu, shear);
     });
     const base: ChunkPartInstances = {
       originX: 0,
@@ -8442,22 +8538,22 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       this.placements.lifted(at.index);
     }
     for (const at of change.lay) {
-      const part = this.pieceByIndex(at.piece);
       this.layout.insert(
         at.index,
         at.piece,
         at.pose,
         at.yPlates,
         at.rise,
-        at.frame ?? WORLD_TRACK_FRAME,
+        this.runFrame(at.frame),
         at.layer,
         at.group,
         at.color,
       );
       this.owners.insert(at.index, at.owner);
       this.placements.laid(at.index, contentOf(this.layout, at.index));
-      touched.add(this.chunkOfPlaced({ part, placement: at.pose, yPlates: at.yPlates, rise: 0 }));
+      touched.add(this.chunkOfPlaced(this.placedAt(at.index)));
     }
+    if (change.lay.some((at) => at.frame)) this.adoptHeldFrames();
     this.laidChanges++;
     this.indexChunks();
     this.recomputeEnds();
@@ -9853,6 +9949,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
             after.yPlates,
             after.rise,
             new Set([after.index]),
+            NO_OWNERS,
+            after.frame ?? WORLD_TRACK_FRAME,
           );
           if (block !== null) blocks.set(after.index, block);
         }
@@ -11431,7 +11529,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       }
     });
     if (issues.length > 0) return { ok: false, issues };
-    const restoredFrames = new Map<string, TrackFrame>();
     const lay = records.flatMap((record, index) => {
       const part = this.pieceByRef(record.ref);
       if (!part) return [];
@@ -11453,9 +11550,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
           layer,
           group,
           color,
-          ...(record.runFrame === undefined
-            ? {}
-            : { frame: restoredFrame(restoredFrames, record.runFrame) }),
+          ...(record.runFrame === undefined ? {} : { frame: this.runFrame(record.runFrame) }),
           ...(record.owner === undefined ? {} : { owner: record.owner }),
         },
       ];

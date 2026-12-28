@@ -13,8 +13,6 @@ import {
   SHEETS_OF_UNLISTED_TABLES,
   SheetSetListV2,
   ShardListV1,
-  TrackRecordV1,
-  TrackRecordV2,
   WORLD_FILE_REASON,
   WORLD_FORMAT,
   canonicalJson,
@@ -32,15 +30,16 @@ import {
   type SheetSetRecordV2,
   type ShardEntryV1,
 } from "../world/index.ts";
-import { decodePlanShard, type PlanShardV1 } from "./shard.ts";
+import { PlanTrackRecordV1, decodePlanShard, type PlanShardV1 } from "./shard.ts";
 
 export { PlanRecordV2 } from "../world/index.ts";
 export { planShards, worldShardOfPlan, type PlanShardV1, type PlanTrackRecordV1 } from "./shard.ts";
 
-export const PLAN_SCHEMA_VERSION = 5;
-const PLAN_SCHEMA_VERSIONS = [1, 2, 3, 4, PLAN_SCHEMA_VERSION] as const;
+export const PLAN_SCHEMA_VERSION = 6;
+const PLAN_SCHEMA_VERSIONS = [1, 2, 3, 4, 5, PLAN_SCHEMA_VERSION] as const;
 const EVENT_AND_SHEETS_SCHEMA = 4;
 const TRACK_COLOR_SCHEMA = 5;
+const TRACK_RUN_FRAME_SCHEMA = 6;
 const NEW_IN_EVENT_AND_SHEETS_SCHEMA = `is new in plan schema ${EVENT_AND_SHEETS_SCHEMA}, and this file says it's older`;
 const OLDEST_PLAN_SCHEMA = PLAN_SCHEMA_VERSIONS[0];
 export const PLAN_SHEET_FILE = "plan.svg";
@@ -87,16 +86,7 @@ export const PlanMissingPieces = v.pipe(
           strictMessage,
         ),
       ),
-      track: v.array(
-        v.strictObject(
-          {
-            ...TrackRecordV1.entries,
-            runFrame: TrackRecordV2.entries.runFrame,
-            color: TrackRecordV2.entries.color,
-          },
-          strictMessage,
-        ),
-      ),
+      track: v.array(PlanTrackRecordV1),
     },
     strictMessage,
   ),
@@ -247,6 +237,27 @@ export function planArchiveFiles(archive: PlanFiles): ArchiveText[] {
   ];
 }
 
+const decodeColoredPlanShard: ShardDecoder<PlanShardV1> = (value, path) => {
+  const shard = decodePlanShard(value, path);
+  if (!shard.ok) return shard;
+  const issues = shard.value.track.flatMap((piece, at) =>
+    piece.runFrame === undefined
+      ? []
+      : [
+          {
+            path: `${path}.track.${at}.runFrame`,
+            message: `is new in plan schema ${TRACK_RUN_FRAME_SCHEMA}, and this file says it's older`,
+          },
+        ],
+  );
+  return issues.length > 0 ? { ok: false, issues } : shard;
+};
+
+function shardDecoder(schema: number): ShardDecoder<PlanShardV1> {
+  if (schema >= TRACK_RUN_FRAME_SCHEMA) return decodePlanShard;
+  return schema >= TRACK_COLOR_SCHEMA ? decodeColoredPlanShard : decodeShardV1;
+}
+
 function readOutputs(files: ReadonlyMap<string, string>, issues: Issue[]): PlanOutputs | null {
   const read = (name: PlanOutputFile): string => {
     const text = files.get(name);
@@ -279,9 +290,7 @@ export function readPlanFiles(files: ReadonlyMap<string, string>): Decoded<PlanF
   const decoded = decode(PlanManifestV3, json.value, MANIFEST_FILE);
   if (!decoded.ok) return decoded;
   const manifest = migratePlanManifest(decoded.value);
-  const decodeShard: ShardDecoder<PlanShardV1> =
-    decoded.value.schemaVersion >= TRACK_COLOR_SCHEMA ? decodePlanShard : decodeShardV1;
-  const read = readShardFiles(files, manifest.shards, decodeShard);
+  const read = readShardFiles(files, manifest.shards, shardDecoder(decoded.value.schemaVersion));
   const credits = files.get(CREDITS_FILE);
   const issues: Issue[] = [
     ...read.issues,

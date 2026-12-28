@@ -54,6 +54,21 @@ impl QuarterTurn {
         )
     }
 
+    pub fn rotate_float(self, x: f64, z: f64) -> (f64, f64) {
+        let (cos, sin) = (f64::from(self.cos()), f64::from(self.sin()));
+        (cos * x + sin * z + 0.0, -sin * x + cos * z + 0.0)
+    }
+
+    pub fn every_turn(x: f64, z: f64) -> Vec<f64> {
+        Self::ALL
+            .iter()
+            .flat_map(|turn| {
+                let (x, z) = turn.rotate_float(x, z);
+                [x, z]
+            })
+            .collect()
+    }
+
     pub const fn checked_rotate(self, x: i32, z: i32) -> Option<(i32, i32)> {
         if x == i32::MIN || z == i32::MIN {
             return None;
@@ -67,6 +82,15 @@ mod tests {
     use super::*;
 
     const POINTS: [(i32, i32); 6] = [(0, 0), (1, 0), (0, 1), (-7, 3), (320, -160), (5, 5)];
+
+    #[test]
+    fn every_turn_of_a_float_point_follows_the_quarter_turns() {
+        let (x, z) = (-587.8209008072236, 241.22939671365745);
+        assert_eq!(QuarterTurn::every_turn(x, z), [x, z, z, -x, -x, -z, -z, x]);
+        assert!(QuarterTurn::every_turn(0.0, 0.0)
+            .iter()
+            .all(|v| v.is_sign_positive()));
+    }
 
     #[test]
     fn a_quarter_turn_takes_plus_x_to_minus_z() {
