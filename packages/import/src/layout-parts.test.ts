@@ -1,11 +1,14 @@
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import type { CompilerFlexibleDonors } from "@brr/schema/bundle";
 import { reasonOfError, type Reason } from "@brr/schema/outcome";
 import { beforeAll, expect, it } from "vitest";
 import { BrickCompiler, type ModelRead } from "./brick-compiler.ts";
 import { mpdSections } from "./custom-parts.ts";
-import { layoutParts } from "./layout-parts.ts";
+import { layoutParts, type LayoutPart } from "./layout-parts.ts";
 
 const MATRIX_FLOATS = 12;
+const TRANSLATION = [3, 7, 11] as const;
+const NOT_MOVED = [0, 0, 0] as const;
 
 const BLUEBRICK_STYLE_LAYOUT = [
   "0 FILE My Layout.ldr",
@@ -57,18 +60,26 @@ function refusalOf(text: string): Reason | null {
   return null;
 }
 
-function drawnOrNothing(text: string): ReadonlyArray<string> {
-  return refusalOf(text)?.code === "core:no-parts" ? [] : drawnInstances(compiler.readModel(text));
+function drawnWhereAuthored({ text, moved }: LayoutPart): ReadonlyArray<string> {
+  return refusalOf(text)?.code === "core:no-parts"
+    ? []
+    : drawnInstances(compiler.readModel(text), moved);
 }
 
-function drawnInstances(read: ModelRead): ReadonlyArray<string> {
+function drawnInstances(
+  read: ModelRead,
+  moved: LayoutPart["moved"] = NOT_MOVED,
+): ReadonlyArray<string> {
   return Array.from(read.instancePart, (part, i) => {
-    const matrix = read.instanceTransform.subarray(i * MATRIX_FLOATS, (i + 1) * MATRIX_FLOATS);
+    const matrix = read.instanceTransform.slice(i * MATRIX_FLOATS, (i + 1) * MATRIX_FLOATS);
+    for (const [axis, at] of TRANSLATION.entries()) {
+      matrix[at] = (matrix[at] ?? Number.NaN) + (moved[axis] ?? Number.NaN);
+    }
     return `${read.parts[part]} ${read.instanceColor[i]} ${matrix.join(" ")}`;
   });
 }
 
-it("splits a layout into one file per top-level submodel line and one for the main model's own lines, each holding only the sections it reaches, so every instance the layout draws is drawn by exactly one of them, unchanged", () => {
+it("splits a layout into one file per top-level submodel line and one for the main model's own lines, each holding only the sections it reaches, so every instance the layout draws is drawn by exactly one of them, where it was authored", () => {
   const parts = layoutParts(compiler, "my-layout.mpd", BLUEBRICK_STYLE_LAYOUT);
 
   expect(
@@ -100,7 +111,7 @@ it("splits a layout into one file per top-level submodel line and one for the ma
       placedAt: "0 0 -80 1 0 0 0 1 0 0 0 1",
     },
   ]);
-  expect(parts.flatMap(({ text }) => drawnOrNothing(text)).toSorted()).toEqual(
+  expect(parts.flatMap(drawnWhereAuthored).toSorted()).toEqual(
     drawnInstances(compiler.readModel(BLUEBRICK_STYLE_LAYOUT)).toSorted(),
   );
   expect(refusalOf(parts[1]?.text ?? "")).toEqual({ code: "core:no-parts", subjects: [] });
@@ -115,13 +126,47 @@ it("keeps a file without submodels whole, as one part named after the file", () 
   ].join("\n");
 
   expect(layoutParts(compiler, "two-bricks.ldr", plain)).toEqual([
-    { name: "two-bricks.ldr", text: plain, placedAt: null },
+    { name: "two-bricks.ldr", text: plain, placedAt: null, moved: [0, 0, 0] },
   ]);
 });
 
 function redPart(x: number, name: string): string {
   return `1 4 ${x} 0 0 1 0 0 0 1 0 0 0 1 ${name}`;
 }
+
+it("gives every copy of a submodel one text, except where the copies differ in colour, turn or place on a stud", () => {
+  const level = "1 0 0 0 1 0 0 0 1";
+  const quarter = "0 0 -1 0 1 0 1 0 0";
+  const copies = [
+    [4, "0 0 0", level],
+    [4, "40 0 -60", level],
+    [4, "-1000 -240 7980", level],
+    [4, "50.5 0 0", level],
+    [4, "-9.5 -8 20", level],
+    [4, "100 -4 0", level],
+    [2, "120 0 0", level],
+    [4, "140 0 0", quarter],
+    [4, "160 0 200", quarter],
+  ] as const;
+  const layout = [
+    "0 FILE Yard.ldr",
+    ...copies.flatMap(([color, position, turn]) => [
+      `1 ${color} ${position} ${turn} Tree.ldr`,
+      "0 STEP",
+    ]),
+    "0 FILE Tree.ldr",
+    "1 16 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 6 10 0 10.25 1 0 0 0 1 0 0 0 1 3062b.dat",
+  ].join("\n");
+  const parts = layoutParts(compiler, "yard.ldr", layout);
+  const texts = [...new Set(parts.map(({ text }) => text))];
+
+  expect(parts.map(({ text }) => texts.indexOf(text))).toEqual([0, 0, 0, 1, 1, 2, 3, 4, 4]);
+  expect(parts.map(({ placedAt }) => placedAt?.position.join(" "))).toEqual(
+    copies.map(([, position]) => position),
+  );
+  expect(parts.flatMap(drawnWhereAuthored)).toEqual(drawnInstances(compiler.readModel(layout)));
+});
 
 it("ignores what a file holds before its first FILE line and after NOFILE", () => {
   const parts = layoutParts(
@@ -176,4 +221,49 @@ it("keeps the parts a hose is drawn with in the file that holds the hose", () =>
   expect(drawnInstances(compiler.readModel(text))).toHaveLength(3);
   expect(compiler.readModel(text)).toEqual(compiler.readModel(layout));
   expect([...mpdSections(text).keys()]).toEqual([...mpdSections(layout).keys()]);
+});
+
+const HOSE_DONORS = {
+  donors: [
+    {
+      donor: "166.dat",
+      donorY: [0, 1],
+      pieces: [
+        { part: "166.dat", placement: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], inverted: false },
+      ],
+      provenance: "LDraw library part 166.dat, measured along its Y",
+      status: "unverified",
+    },
+  ],
+  fallbackPrimitives: [],
+  privateDonorPrefixes: [],
+} satisfies CompilerFlexibleDonors;
+
+it("keeps a bent hose with the file's own bricks once the compiler can rebuild hoses, as its reading of the whole file does", async () => {
+  const hoses = new BrickCompiler(new WebAssembly.Module(await engineModuleBytes("compiler")));
+  hoses.useFlexibleDonors(HOSE_DONORS);
+  const layout = [
+    "0 FILE Yard.ldr",
+    redPart(0, "3001.dat"),
+    redPart(100, "Hose.ldr"),
+    redPart(200, "Shed.ldr"),
+    "0 FILE Hose.ldr",
+    "0 !LDCAD CONTENT [type=path] [addFallBack=default] [looped=false]",
+    "0 !LDCAD PATH_POINT [type=bezier] [posOri=0 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=25] [nextCPDist=40] [prevYRoll=0] [nextYRoll=0]",
+    "0 !LDCAD PATH_POINT [type=bezier] [posOri=120 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=40] [nextCPDist=25] [prevYRoll=0] [nextYRoll=0]",
+    "0 !LDCAD PATH_SKIN [donCol=0] [donOri=1 0 0 0 1 0 0 0 1] [donPart=166.dat] [donYSize=100%] [donCen=absCen] [donPlace=deform]",
+    "0 FILE Shed.ldr",
+    redPart(0, "3003.dat"),
+  ].join("\n");
+
+  expect(hoses.readModel(layout).inlineParts.map(({ inline }) => inline)).toEqual(["hose.ldr"]);
+  expect(
+    layoutParts(hoses, "yard.ldr", layout).map(({ name, text }) => [
+      name,
+      [...mpdSections(text).keys()],
+    ]),
+  ).toEqual([
+    ["yard.ldr", ["yard.ldr", "hose.ldr"]],
+    ["Shed.ldr", ["yard.ldr", "shed.ldr"]],
+  ]);
 });

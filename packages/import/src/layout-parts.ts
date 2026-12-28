@@ -1,6 +1,4 @@
 import type { BrickCompiler } from "./brick-compiler.ts";
-import { lineReference, sectionList, subfileName, type MpdSection } from "./custom-parts.ts";
-import { withPathPartLines } from "./model-import.ts";
 
 export type AuthoredTurn = readonly [
   number,
@@ -23,10 +21,9 @@ export interface LayoutPart {
   readonly name: string;
   readonly text: string;
   readonly placedAt: AuthoredPlacement | null;
+  readonly moved: readonly [number, number, number];
 }
 
-const DRAWING_LINE = /^\s*[1-5](?:\s|$)/u;
-const EXCHANGE_LINE = /^\s*0\s+BUFEXCHG\s/iu;
 const POSITION_TOKEN = 2;
 const TURN_TOKEN = 5;
 
@@ -50,60 +47,20 @@ function authoredPlacement(line: string): AuthoredPlacement {
   };
 }
 
-function reachedSections(
-  lines: ReadonlyArray<string>,
-  named: ReadonlyMap<string, MpdSection>,
-): ReadonlySet<MpdSection> {
-  const reached = new Set<MpdSection>();
-  const pending: Array<ReadonlyArray<string>> = [lines];
-  for (let from = pending.pop(); from !== undefined; from = pending.pop()) {
-    for (const line of withPathPartLines(from.join("\n")).split("\n")) {
-      const reference = lineReference(line);
-      const section = reference === null ? undefined : named.get(reference);
-      if (section === undefined || reached.has(section)) continue;
-      reached.add(section);
-      pending.push(section.lines);
-    }
-  }
-  return reached;
-}
-
 export function layoutParts(
-  compiler: Pick<BrickCompiler, "readModel">,
+  compiler: Pick<BrickCompiler, "layoutParts">,
   fileName: string,
   text: string,
 ): ReadonlyArray<LayoutPart> {
-  const inlineParts = new Set(compiler.readModel(text).inlineParts.map((part) => part.inline));
-  const sections = sectionList(text);
-  const main = sections.find((s) => s.name !== null || s.lines.some((l) => DRAWING_LINE.test(l)));
-  if (main === undefined) return [];
-  const named = new Map(sections.flatMap((s) => (s.name === null ? [] : [[s.name, s] as const])));
-  const isSubmodel = (line: string): boolean => {
-    const reference = lineReference(line);
-    return reference !== null && named.has(reference) && !inlineParts.has(reference);
-  };
-  const piece = (
-    name: string,
-    keep: (line: string, at: number) => boolean,
-    placedAt: AuthoredPlacement | null,
-  ): LayoutPart => {
-    const kept = main.lines.filter((line, at) =>
-      DRAWING_LINE.test(line) ? keep(line, at) : !EXCHANGE_LINE.test(line),
-    );
-    const reached = reachedSections(kept, named);
-    const closure = sections.filter((section) => section !== main && reached.has(section));
+  const { texts, parts } = compiler.layoutParts(fileName, text);
+  return parts.map(({ name, text: at, line, moved }) => {
+    const own = texts[at];
+    if (own === undefined) throw new Error(`layout part ${name} has no text ${at}`);
     return {
       name,
-      text: [...kept, ...closure.flatMap((section) => section.lines)].join("\n"),
-      placedAt,
+      text: own,
+      placedAt: line === null ? null : authoredPlacement(line),
+      moved,
     };
-  };
-  const submodels = main.lines.flatMap((line, index) => {
-    const name = subfileName(line);
-    return name !== null && isSubmodel(line)
-      ? [piece(name, (_, at) => at === index, authoredPlacement(line))]
-      : [];
   });
-  const loose = main.lines.some((line) => DRAWING_LINE.test(line) && !isSubmodel(line));
-  return loose ? [piece(fileName, (line) => !isSubmodel(line), null), ...submodels] : submodels;
 }

@@ -17104,6 +17104,150 @@ it("keeps layout pieces authored between whole LDU at their exact offsets from t
   expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(FRACTION_YARD_AS_AUTHORED);
 }, 240_000);
 
+const COPIED_TREE_PARTS = [
+  [0, 0, 0],
+  [0, -24, 0],
+  [20, -48, 10],
+] as const;
+const COPIED_TREES = [
+  { color: 16, at: [0, 0, 0] },
+  { color: 16, at: [140, 0, -80] },
+  { color: 16, at: [-1000, -96, 240] },
+  { color: 16, at: [300, 0, 400] },
+  { color: 16, at: [510, 0, 0] },
+  { color: 16, at: [670, -8, 100] },
+  { color: 16, at: [800.5, 0, 0] },
+  { color: 16, at: [960.5, 0, -200] },
+  { color: 4, at: [0, 0, 600] },
+  { color: 4, at: [200, 0, 600] },
+] as const;
+const DISTINCT_TREES = 4;
+const LEVEL_TURN = "1 0 0 0 1 0 0 0 1";
+
+it("stores one model file for all the copies of a layout's submodel that share a colour and a place on a stud, and keeps every part of every copy exactly where the file puts it", async () => {
+  const repository = new MemoryRepository();
+  const saving = await startImportingEditor(() => repository);
+  const layout = [
+    "0 FILE my-trees.mpd",
+    ...COPIED_TREES.flatMap(({ color, at }) => [
+      `1 ${color} ${at.join(" ")} ${LEVEL_TURN} tree.ldr`,
+      "0 STEP",
+    ]),
+    "0 FILE tree.ldr",
+    ...COPIED_TREE_PARTS.map((at) => `1 16 ${at.join(" ")} ${LEVEL_TURN} 3001.dat`),
+  ].join("\n");
+  const authored = COPIED_TREES.flatMap(({ at }) =>
+    COPIED_TREE_PARTS.map((part) => [at[0] + part[0], -at[1] - part[1], -at[2] - part[2]] as const),
+  ).toSorted((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+
+  const held = await saving.editor.importLayoutFile({
+    name: "my-trees.mpd",
+    bytes: new TextEncoder().encode(layout),
+  });
+  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
+    timeout: 60_000,
+  });
+  saving.backend.aim(OPEN_TABLE_X, 0);
+  saving.editor.pointerMove(0, 0);
+  saving.editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(COPIED_TREES.length), {
+    timeout: 60_000,
+  });
+  const reopened = await startImportingEditor(() => repository);
+  const [origin] = authored;
+  const frames = authored.map(
+    (at) => `${LEVEL_TURN} at ${at.map((v, axis) => v - (origin?.[axis] ?? Number.NaN)).join(" ")}`,
+  );
+
+  expect(held).toBe(true);
+  expect(repository.storedModelFiles()).toBe(DISTINCT_TREES);
+  expect(placedPartFrames(saving.editor, saving.catalog)).toEqual(frames);
+  expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(frames);
+  saving.editor.undo(0);
+  expect(saving.editor.snapshot().placements).toBe(0);
+}, 240_000);
+
+const MY_LAMPPOSTS = [
+  "0 FILE my-lampposts.mpd",
+  `1 16 0 0 0 ${LEVEL_TURN} my-lamppost.ldr`,
+  `1 16 400 0 -80 ${LEVEL_TURN} my-lamppost.ldr`,
+  "0 FILE my-lamppost.ldr",
+  `1 16 0 0 0 ${LEVEL_TURN} my-post.ldr`,
+  `1 16 0 -24 0 ${LEVEL_TURN} my-lamp.ldr`,
+  "0 FILE my-post.ldr",
+  `1 7 0 0 0 ${LEVEL_TURN} 3003.dat`,
+  "0 FILE my-lamp.ldr",
+  `1 4 0 0 0 ${LEVEL_TURN} my-shade.dat`,
+  `1 14 0 -24 0 ${LEVEL_TURN} 3003.dat`,
+  "0 FILE my-shade.dat",
+  "0 !LDRAW_ORG Unofficial_Part",
+  `1 16 0 0 0 ${LEVEL_TURN} 3003.dat`,
+].join("\n");
+
+it("takes a piece out of one of two imported copies that share a model file and leaves the other copy whole, through undo, redo, a save and a reopening", async () => {
+  const repository = new MemoryRepository();
+  const { editor, backend, catalog } = await startImportingEditor(() => repository);
+  await editor.importLayoutFile({
+    name: "my-lampposts.mpd",
+    bytes: new TextEncoder().encode(MY_LAMPPOSTS),
+  });
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  clickGround(editor, backend, OPEN_TABLE_X, 0);
+  await vi.waitFor(() => expect(editor.snapshot().placements).toBe(2), { timeout: 60_000 });
+  editor.chooseItem(null);
+  const together = placedRefs(editor);
+  const authored = placedPartFrames(editor, catalog);
+  const file = together[0]?.ref ?? "";
+  const [changed, kept] = editor.placedCopies(new Set([file]));
+  if (!changed || !kept) throw new Error("the two copies don't share a model file");
+  const lamp = nodeNamed(catalog, await catalog.load(catalog.itemRefId(file) ?? -1), "my-lamp.ldr");
+  editor.selectPlacements([changed.key]);
+  editor.selectInAssembly(lamp);
+
+  const tookOut = await editor.takeOutSelected(0);
+
+  const apart = placedRefs(editor);
+  const apartParts = placedPartFrames(editor, catalog);
+  editor.undo(0);
+  const undone = placedRefs(editor);
+  editor.redo(0);
+  const redone = placedRefs(editor);
+  await editor.saveWorld();
+  const reopened = await startImportingEditor(() => repository);
+  await vi.waitFor(() => expect(placedRefs(reopened.editor)).toHaveLength(3), {
+    timeout: 120_000,
+  });
+  const sha256 = importedSha256(file);
+  const upright = { yPlates: together[0]?.yPlates, rot: 0 };
+
+  expect({ tookOut, refusal: editor.snapshot().selectionRefusal }).toEqual({
+    tookOut: true,
+    refusal: null,
+  });
+  expect(together.map(({ ref }) => ref)).toEqual([file, file]);
+  expect(apart).toEqual([
+    { ref: file, x: kept.x, z: kept.z, ...upright },
+    {
+      ref: expect.stringMatching(new RegExp(`^piece:s\\d+\\.${sha256}$`, "u")),
+      x: changed.x,
+      z: changed.z,
+      ...upright,
+    },
+    {
+      ref: expect.stringMatching(new RegExp(`^piece:w-s\\d+\\.${sha256}$`, "u")),
+      x: changed.x,
+      z: changed.z,
+      ...upright,
+    },
+  ]);
+  expect(apartParts).toEqual(authored);
+  expect(undone).toEqual(together);
+  expect(redone).toEqual(apart);
+  expect(placedRefs(reopened.editor)).toEqual(apart);
+  expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(authored);
+  expect(repository.storedModelFiles()).toBe(1);
+}, 240_000);
+
 const MY_MIXED_YARD = [
   "0 FILE my-mixed-yard.mpd",
   "0 My mixed yard: a tower turned 45 degrees, a hut half an LDU off it and a crate in line with it",
@@ -22281,6 +22425,10 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
       for (const shard of world.shards.values()) count += shard.placements.length;
     }
     return count;
+  }
+
+  storedModelFiles(): number {
+    return this.imports.size;
   }
 
   storedConsists(): number {
