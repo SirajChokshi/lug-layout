@@ -177,7 +177,7 @@ export function WorldTitle({
           Open newer save
         </button>
       )}
-      {readOnly && opening === null && status !== "stopped" && (
+      {readOnly && opening === null && (status !== "stopped" || savedElsewhere) && (
         <span className="world-flag" data-read-only="1" title={readOnlyFlag.title}>
           {readOnlyFlag.text}
         </span>

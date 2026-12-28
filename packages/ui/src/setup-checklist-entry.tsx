@@ -48,7 +48,8 @@ export function SetupChecklistEntry({
         throw new Error("Save this world before opening its setup checklist.");
       }
       const needsSave = before.unsavedEdits || before.world?.save !== "saved";
-      if (!before.readOnly && needsSave && !(await editor.saveWorld())) {
+      const ownsWorld = !before.readOnly || before.status === "stopped";
+      if (ownsWorld && needsSave && !(await editor.saveWorld())) {
         throw new Error(
           "This world couldn't be saved. Try saving it again before leaving the editor.",
         );

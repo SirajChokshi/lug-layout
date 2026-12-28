@@ -284,6 +284,7 @@ export function EditorCanvas({
       setFileDrag(false);
       if (overFileChooser(event)) return;
       event.preventDefault();
+      if (editor.snapshot().status === "stopped") return;
       showcase.setOn(false);
       onFilesDropped();
       const folder = droppedFolder(event);
