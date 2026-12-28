@@ -303,6 +303,9 @@ function worldSeats(seats: ConnectorTable, part: PartPose, y16: number): Connect
 }
 
 export class TrackSupport {
+  private asked = NO_POINTS;
+  private covered = new Uint8Array(0);
+
   constructor(
     private readonly undersides: ReadonlyMap<number, TrackUnderside>,
     private readonly studs: ReadonlyMap<number, TrackStuds> = new Map(),
@@ -367,14 +370,8 @@ export class TrackSupport {
   ): Float64Array {
     const origins = this.undersides.get(catalogIndex)?.origins;
     if (!origins) return NO_POINTS;
-    const part = framedPartPose(frame, placement, runFrame);
     const points = new Float64Array(origins.length);
-    for (let i = 0; i < origins.length; i += 2) {
-      const ox = origins[i] ?? 0;
-      const oz = origins[i + 1] ?? 0;
-      points[i] = (part.x + part.cos * ox - part.sin * oz) / SIXTEENTHS_PER_LDU;
-      points[i + 1] = (part.z + part.sin * ox + part.cos * oz) / SIXTEENTHS_PER_LDU;
-    }
+    pointsInto(origins, framedPartPose(frame, placement, runFrame), points, 0);
     return points;
   }
 
@@ -437,21 +434,9 @@ export class TrackSupport {
     onTable: boolean,
     flatTops: TrackClearance = NO_FLAT_TOPS,
   ): boolean {
-    const origins = this.undersides.get(catalogIndex)?.origins;
-    if (!origins) return false;
+    const origins = this.undersideOrigins(catalogIndex);
     const part = framedPartPose(frame, placement, runFrame);
-    const nearest = nearestAlong(origins, part, end);
-    for (let i = 0; i < origins.length; i += 2) {
-      const ox = origins[i] ?? 0;
-      const oz = origins[i + 1] ?? 0;
-      if (part.exact && !onLattice(part, ox, oz)) continue;
-      if (alongEnd(part, ox, oz, end) >= nearest + ROW_SIXTEENTHS) continue;
-      const x = part.x + part.cos * ox - part.sin * oz;
-      const z = part.z + part.sin * ox + part.cos * oz;
-      if (part.exact && onStud(x, z, seats)) return true;
-      if (restsAt(x, z, part.exact, seats, studlessTops, flatTops, onTable)) return true;
-    }
-    return false;
+    return rests(origins, part, end, seats, studlessTops, onTable, flatTops);
   }
 
   supported(
@@ -464,56 +449,73 @@ export class TrackSupport {
     onTable = true,
     flatTops: TrackClearance = NO_FLAT_TOPS,
   ): boolean {
-    const origins = this.undersides.get(catalogIndex)?.origins;
-    if (!origins) return false;
+    const origins = this.undersideOrigins(catalogIndex);
     const part = framedPartPose(frame, placement, runFrame);
-    for (let i = 0; i < origins.length; i += 2) {
-      const ox = origins[i] ?? 0;
-      const oz = origins[i + 1] ?? 0;
-      const x = part.x + part.cos * ox - part.sin * oz;
-      const z = part.z + part.sin * ox + part.cos * oz;
-      if (part.exact && onStud(x, z, seats)) return true;
-      if (restsAt(x, z, part.exact, seats, studlessTops, flatTops, onTable)) return true;
-    }
-    return false;
+    return rests(origins, part, null, seats, studlessTops, onTable, flatTops);
   }
 
-  antiStudsOverBareGround(
-    catalogIndex: number,
-    frame: TrackPartFrame,
-    placement: Pose16,
-    seats: StudSeats,
-    studlessTops: TrackClearance,
-    askEach: (count: number, ask: (index: number) => void) => void,
-  ): number {
-    const origins = this.undersides.get(catalogIndex)?.origins;
-    if (!origins) return 0;
-    const part = framedPartPose(frame, placement, WORLD_TRACK_FRAME);
+  writeAntiStuds(catalogIndex: number, frame: TrackPartFrame, placement: Pose16, at: number) {
+    const origins = this.undersideOrigins(catalogIndex);
+    const end = at + origins.length;
+    if (this.asked.length < end) {
+      const wider = new Float64Array(2 * end);
+      wider.set(this.asked);
+      this.asked = wider;
+      this.covered = new Uint8Array(end);
+    }
+    pointsInto(origins, framedPartPose(frame, placement, WORLD_TRACK_FRAME), this.asked, at);
+    return end;
+  }
+
+  askAntiStuds(floats: number, studlessTops: TrackClearance): void {
+    studlessTops.coversEach(this.asked, floats / 2, this.covered);
+  }
+
+  bareAntiStuds(from: number, to: number, seats: StudSeats): number {
     let bare = 0;
-    askEach(origins.length / 2, (k) => {
-      const ox = origins[2 * k] ?? 0;
-      const oz = origins[2 * k + 1] ?? 0;
-      const x = (part.x + part.cos * ox - part.sin * oz) / SIXTEENTHS_PER_LDU;
-      const z = (part.z + part.sin * ox + part.cos * oz) / SIXTEENTHS_PER_LDU;
-      if (overBareGround(x, z, seats, studlessTops)) bare++;
-    });
+    for (let k = from; k < to; k += 2) {
+      const x = this.asked[k] ?? 0;
+      const z = this.asked[k + 1] ?? 0;
+      if (this.covered[k / 2] === 0 && !overStud(x, z, seats)) bare++;
+    }
     return bare;
   }
 }
 
-function restsAt(
-  x: number,
-  z: number,
-  onLatticePose: boolean,
+function rests(
+  origins: Int32Array,
+  part: PartPose,
+  end: TrackEndAt | null,
   seats: StudSeats,
   studlessTops: TrackClearance,
-  flatTops: TrackClearance,
   onTable: boolean,
+  flatTops: TrackClearance,
 ): boolean {
-  const xLdu = x / SIXTEENTHS_PER_LDU;
-  const zLdu = z / SIXTEENTHS_PER_LDU;
-  if (onTable) return overBareGround(xLdu, zLdu, seats, studlessTops);
-  return !onLatticePose && flatTops.covers(xLdu, zLdu);
+  const beyond = end === null ? 0 : nearestAlong(origins, part, end) + ROW_SIXTEENTHS;
+  for (let i = 0; i < origins.length; i += 2) {
+    const ox = origins[i] ?? 0;
+    const oz = origins[i + 1] ?? 0;
+    if (end !== null && part.exact && !onLattice(part, ox, oz)) continue;
+    if (end !== null && alongEnd(part, ox, oz, end) >= beyond) continue;
+    const x = part.x + part.cos * ox - part.sin * oz;
+    const z = part.z + part.sin * ox + part.cos * oz;
+    if (part.exact && onStud(x, z, seats)) return true;
+    const xLdu = x / SIXTEENTHS_PER_LDU;
+    const zLdu = z / SIXTEENTHS_PER_LDU;
+    if (onTable) {
+      if (!studlessTops.covers(xLdu, zLdu) && !overStud(xLdu, zLdu, seats)) return true;
+    } else if (!part.exact && flatTops.covers(xLdu, zLdu)) return true;
+  }
+  return false;
+}
+
+function pointsInto(origins: Int32Array, part: PartPose, out: Float64Array, at: number): void {
+  for (let i = 0; i < origins.length; i += 2) {
+    const ox = origins[i] ?? 0;
+    const oz = origins[i + 1] ?? 0;
+    out[at + i] = (part.x + part.cos * ox - part.sin * oz) / SIXTEENTHS_PER_LDU;
+    out[at + i + 1] = (part.z + part.sin * ox + part.cos * oz) / SIXTEENTHS_PER_LDU;
+  }
 }
 
 function studCell(sixteenths: number): number {
@@ -526,12 +528,6 @@ function onStud(x: number, z: number, seats: StudSeats): boolean {
   return Number.isInteger(cellX) && Number.isInteger(cellZ) && seats.has(cellKey(cellX, cellZ));
 }
 
-function overBareGround(
-  xLdu: number,
-  zLdu: number,
-  seats: StudSeats,
-  studlessTops: TrackClearance,
-): boolean {
-  if (studlessTops.covers(xLdu, zLdu)) return false;
-  return !seats.has(cellKey(Math.floor(xLdu / STUD_LDU), Math.floor(zLdu / STUD_LDU)));
+function overStud(xLdu: number, zLdu: number, seats: StudSeats): boolean {
+  return seats.has(cellKey(Math.floor(xLdu / STUD_LDU), Math.floor(zLdu / STUD_LDU)));
 }
