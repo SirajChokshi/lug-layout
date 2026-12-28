@@ -88,6 +88,7 @@ import { inject, injectable } from "inversify";
 import { EngineModuleUnreachable, type IEngineModules } from "../engine/engine-modules.ts";
 import { ENGINE_MODULES, LAYOUT_DRIVE, LAYOUT_WORKER, SNAP_SHAPES } from "../tokens.ts";
 import { LayoutCoverage } from "./layout-coverage.ts";
+import { compactedJournal } from "./layout-journal.ts";
 import { SentOutlines, sameOutline } from "./sent-outlines.ts";
 
 function journaled(request: LayoutRequest): boolean {
@@ -590,6 +591,9 @@ const SCRIPT_TRIES = 4;
 export const LAYOUT_SCRIPT_UNLOADED = "the layout worker's script didn't load";
 export const LAYOUT_WORKER_SILENT = "the layout worker never answered";
 const BATCH_WORDS = 256;
+const FEWEST_JOURNALED_WORDS = 1 << 13;
+const FEWEST_JOURNALED_REQUESTS = 256;
+const NO_JOURNAL_WORDS = new Float64Array(0);
 const MOST_QUEUED_WORDS = 16_384;
 const MAX_SPARE_BATCHES = 32;
 const NO_HOVER = new Float64Array(0);
@@ -1745,14 +1749,23 @@ export class LayoutLink {
   private editsQueued = false;
   private journalEdits: { readonly kind: "batch"; words: Float64Array; count: number } = {
     kind: "batch",
-    words: new Float64Array(BATCH_WORDS),
+    words: NO_JOURNAL_WORDS,
     count: 0,
   };
 
   private rememberBatch(words: Float64Array, count: number): void {
     const journal = this.journalEdits;
-    if (journal.words.length < journal.count + count) {
-      const grown = new Float64Array((journal.count + count) * 2);
+    let wanted = journal.count;
+    for (let at = 0; at < count;) {
+      const asking = words[at] === LAYOUT_BATCH.ask ? 1 : 0;
+      const head = 3 + asking;
+      const length = (head + (words[at + head - 1] ?? 0)) | 0;
+      if (asking === 0 && !UNJOURNALED_EDITS.has(words[at + 1] ?? 0)) wanted += length;
+      at += length;
+    }
+    if (wanted === journal.count) return;
+    if (journal.words.length < wanted) {
+      const grown = new Float64Array(Math.max(wanted, journal.count * 2));
       grown.set(journal.words.subarray(0, journal.count));
       journal.words = grown;
     }
@@ -1767,8 +1780,33 @@ export class LayoutLink {
       }
       at += length;
     }
+    this.journaledWords += to - journal.count;
     journal.count = to;
     if (this.journal[this.journal.length - 1] !== journal) this.journal.push(journal);
+    this.compactJournal();
+  }
+
+  private journaledWords = 0;
+  private journalWordLimit = FEWEST_JOURNALED_WORDS;
+  private journalRequestLimit = FEWEST_JOURNALED_REQUESTS;
+
+  private compactJournal(): void {
+    if (this.recovering) return;
+    if (
+      this.journaledWords < this.journalWordLimit &&
+      this.journal.length < this.journalRequestLimit
+    )
+      return;
+    const compacted = compactedJournal(this.journal, retainedRoadRequests(this.journal));
+    this.journal.length = 0;
+    this.journaledWords = 0;
+    for (const request of compacted) {
+      this.journal.push(request);
+      if (request.kind === "batch") this.journaledWords += request.count;
+    }
+    this.journalEdits = { kind: "batch", words: NO_JOURNAL_WORDS, count: 0 };
+    this.journalWordLimit = Math.max(FEWEST_JOURNALED_WORDS, this.journaledWords * 2);
+    this.journalRequestLimit = Math.max(FEWEST_JOURNALED_REQUESTS, this.journal.length * 2);
   }
 
   resetJournal(): void {
@@ -1784,7 +1822,10 @@ export class LayoutLink {
     );
     this.journal.length = 0;
     for (const request of kept) this.journal.push(request);
-    this.journalEdits = { kind: "batch", words: new Float64Array(BATCH_WORDS), count: 0 };
+    this.journalEdits = { kind: "batch", words: NO_JOURNAL_WORDS, count: 0 };
+    this.journaledWords = 0;
+    this.journalWordLimit = FEWEST_JOURNALED_WORDS;
+    this.journalRequestLimit = Math.max(FEWEST_JOURNALED_REQUESTS, this.journal.length * 2);
     this.owedEnvelopes.clear();
   }
 
@@ -1792,8 +1833,9 @@ export class LayoutLink {
     const last = this.journal[this.journal.length - 1];
     this.journalRequest(request);
     if (last === this.journalEdits && this.journal[this.journal.length - 1] !== last) {
-      this.journalEdits = { kind: "batch", words: new Float64Array(BATCH_WORDS), count: 0 };
+      this.journalEdits = { kind: "batch", words: NO_JOURNAL_WORDS, count: 0 };
     }
+    this.compactJournal();
   }
 
   private readonly placedConnectors = new Map<number, LayoutRequest>();
@@ -1869,9 +1911,12 @@ export class LayoutLink {
       case "roads":
         this.keepRoad(request);
         return;
-      case "laid":
+      case "laid": {
+        const before = this.journal.findIndex((kept) => kept.kind === "laid");
+        if (before >= 0) this.journal.splice(before, 1);
         this.journal.push(structuredClone(request));
         return;
+      }
       case "connectors":
         this.keepConnectors(request);
         return;
