@@ -1231,6 +1231,7 @@ export class LayoutLink {
   private module: WebAssembly.Module | null = null;
   private workerEpoch = 0;
   private recovering = false;
+  private sendFailed = false;
   private readonly journal: LayoutRequest[] = [];
   private readonly owedEnvelopes = new Map<number, LayoutRequest>();
 
@@ -1298,6 +1299,7 @@ export class LayoutLink {
     this.port = null;
     this.endpoint = null;
     this.workerEpoch++;
+    this.sendFailed = false;
     const failed: LayoutReply = { kind: "failed", reason };
     const settle = this.startSettled();
     this.owedReplies = 0;
@@ -1330,6 +1332,15 @@ export class LayoutLink {
     this.abandonCoverage();
     this.rejectWaiters(reason);
     this.failureListener?.(reason);
+  };
+
+  private unsent(): void {
+    this.sendFailed = this.asynchronous;
+    queueMicrotask(this.replaceUnsentWorker);
+  }
+
+  private readonly replaceUnsentWorker = (): void => {
+    if (this.sendFailed) this.workerFailed("the layout worker couldn't be sent a message");
   };
 
   private rejectWaiters(reason: string): void {
@@ -1611,6 +1622,7 @@ export class LayoutLink {
   private asynchronous = false;
 
   hold(): void {
+    this.replaceUnsentWorker();
     this.holding = this.asynchronous;
   }
 
@@ -1622,6 +1634,9 @@ export class LayoutLink {
       this.sending++;
       try {
         for (const request of this.heldPosts) endpoint.post(request);
+      } catch (error) {
+        this.unsent();
+        throw error;
       } finally {
         this.sending--;
         this.heldPosts.length = 0;
@@ -1705,6 +1720,9 @@ export class LayoutLink {
     this.sending++;
     try {
       this.sendBatch(endpoint);
+    } catch (error) {
+      this.unsent();
+      throw error;
     } finally {
       this.sending--;
     }
@@ -2346,6 +2364,9 @@ export class LayoutLink {
     try {
       this.sendBatch(endpoint);
       endpoint.post(request);
+    } catch (error) {
+      this.unsent();
+      throw error;
     } finally {
       this.sending--;
     }
