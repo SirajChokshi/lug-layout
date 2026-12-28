@@ -9,7 +9,13 @@ import {
 } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { GUIDE_GRID_STUDS, type GuideSegment } from "@brr/render";
-import type { IPlanService, PlanView, TablePlacement } from "../plan/plan-service.ts";
+import {
+  followedPlanId,
+  HeldPlan,
+  type IPlanService,
+  type PlanRenames,
+  type TablePlacement,
+} from "../plan/plan-service.ts";
 import { rulerGuides, type Ruler } from "./measure-tool.ts";
 import { lengthText, type LabelView } from "./size-labels.ts";
 
@@ -63,7 +69,7 @@ interface SeamTables {
 }
 
 interface TableDrag {
-  readonly handle: TableHandle | null;
+  handle: TableHandle | null;
   readonly startX: number;
   readonly startZ: number;
   rect: LduRect | null;
@@ -90,7 +96,13 @@ interface Stopped {
 
 const MOVE: TableEdges = { minX: true, maxX: true, minZ: true, maxZ: true };
 
-export type TableMove = (planId: string, tableId: string, from: LduRect, to: LduRect) => void;
+export type TableMove = (
+  plan: HeldPlan,
+  tableId: string,
+  to: LduRect,
+  takesLayout: boolean,
+  settled: () => void,
+) => void;
 
 export type TablePress = "draw" | "move" | "resize-x" | "resize-z" | "resize-xz" | "resize-zx";
 
@@ -227,6 +239,15 @@ function snappedRect(
 
 function isMove(edges: TableEdges): boolean {
   return edges.minX && edges.maxX && edges.minZ && edges.maxZ;
+}
+
+function movedAsFar(rect: LduRect, from: LduRect, to: LduRect): LduRect {
+  return {
+    minX: rect.minX + to.minX - from.minX,
+    minZ: rect.minZ + to.minZ - from.minZ,
+    maxX: rect.maxX + to.maxX - from.maxX,
+    maxZ: rect.maxZ + to.maxZ - from.maxZ,
+  };
 }
 
 function sameRect(a: LduRect, b: LduRect): boolean {
@@ -849,11 +870,15 @@ function venueLabels(plan: PlanRegion, y: number, out: LabelView[]): void {
   for (const room of rooms) label(room, room.name);
 }
 
+const NOTHING_DROPPED = (): void => undefined;
+
 export class TableTool {
   private hover: TableHandle | null = null;
   private drag: TableDrag | null = null;
   private planId: string | null = null;
-  private view: PlanView | null = null;
+  private region: PlanRegion | null = null;
+  private readonly dropped = new Map<string, { readonly planId: string; readonly rect: LduRect }>();
+  private readonly drafts = new Set<LduRect>();
   private armed: ArmedTable | null = null;
   private stamp: LduRect | null = null;
   private stamping = false;
@@ -864,9 +889,27 @@ export class TableTool {
   constructor(
     private readonly plans: IPlanService,
     private readonly y: number,
-    private readonly moveTable: TableMove = (planId, tableId, _from, to) =>
-      plans.placeTable(planId, tableId, to),
-  ) {}
+    private readonly moveTable: TableMove = (plan, tableId, to, _takesLayout, settled) => {
+      const planId = plan.id;
+      if (planId !== null) plans.placeTable(planId, plan.item(tableId), to);
+      plan.release();
+      settled();
+    },
+    private readonly redraw: () => void = NOTHING_DROPPED,
+  ) {
+    plans.onRenamed(this.renamed);
+  }
+
+  private readonly renamed = (renames: PlanRenames): void => {
+    if (this.dropped.size === 0) return;
+    const was = [...this.dropped];
+    this.dropped.clear();
+    for (const [id, drop] of was) {
+      const planId = followedPlanId(drop.planId, renames);
+      if (planId !== null)
+        this.dropped.set(planId + id.slice(drop.planId.length), { ...drop, planId });
+    }
+  };
 
   get dragging(): boolean {
     return this.drag !== null || this.stamping;
@@ -935,18 +978,58 @@ export class TableTool {
   }
 
   planChanged(): boolean {
+    this.forgetGone();
     const shown = this.stamp;
     const armed = this.armed;
     if (armed && !this.plans.tableTypes().some((type) => type.id === armed.typeId)) this.arm(null);
     this.stamp = shown && this.stampAt(this.cursorX, this.cursorZ);
     const restamped = armed !== this.armed || !sameStamp(shown, this.stamp);
     const planId = this.plans.activePlanId();
-    const view = planId === null ? null : this.plans.regionView(planId);
-    if (planId === this.planId && view === this.view) return restamped;
+    const region = this.plans.plans().find(({ id }) => id === planId) ?? null;
+    if (region === this.region) return restamped;
+    this.region = region;
+    this.hover = null;
+    if (planId !== this.planId || !this.follow()) this.cancel();
     this.planId = planId;
-    this.view = view;
-    this.cancel();
     return true;
+  }
+
+  private forgetGone(): void {
+    if (this.dropped.size === 0) return;
+    const standing = new Set(
+      this.plans.plans().flatMap(({ footprint }) => footprint.tables.map(({ id }) => id)),
+    );
+    for (const id of this.dropped.keys()) if (!standing.has(id)) this.dropped.delete(id);
+  }
+
+  forgetDropped(): void {
+    this.dropped.clear();
+    this.drafts.clear();
+  }
+
+  private follow(): boolean {
+    const drag = this.drag;
+    const handle = drag?.handle;
+    if (!drag || !handle) return true;
+    const now = (handle.aisle ? this.aisleHandles() : this.tables()).find(
+      ({ id }) => id === handle.id,
+    );
+    if (!now) return false;
+    if (sameRect(now.rect, handle.rect)) {
+      return handle.corner === null || this.cornerStands(handle.corner);
+    }
+    if (handle.corner) return false;
+    if (drag.rect) drag.rect = movedAsFar(drag.rect, handle.rect, now.rect);
+    drag.handle = { ...handle, rect: now.rect };
+    return true;
+  }
+
+  private cornerStands({ tables }: SharedCorner): boolean {
+    const now = new Map(this.tables().map(({ id, rect }) => [id, rect]));
+    return tables.every(({ id, rect }) => {
+      const at = now.get(id);
+      return at !== undefined && sameRect(at, rect);
+    });
   }
 
   hoverAt(x: number, z: number, tolerance: number): boolean {
@@ -1023,33 +1106,100 @@ export class TableTool {
     return true;
   }
 
-  end(): void {
-    const armed = this.armed;
-    if (armed && this.stamping) {
-      const stamp = this.stamp;
-      if (stamp) this.plans.drawTable(stamp, armed.typeId);
-      this.stamping = false;
-      return;
+  release(takesLayout = this.plans.tablesTakeLayout()): () => void {
+    const { armed, stamp, stamping, drag, aisles, plans } = this;
+    this.stamping = false;
+    this.drag = null;
+    if (armed && stamping) {
+      if (!stamp) return NOTHING_DROPPED;
+      return this.drawing((planId) => plans.drawTable(stamp, armed.typeId, planId));
     }
-    const drag = this.drag;
     const rect = drag?.rect;
-    if (!drag || !rect) {
-      this.drag = null;
-      return;
-    }
+    if (!drag || !rect) return NOTHING_DROPPED;
+    this.hover = null;
     const { handle } = drag;
-    if (handle?.corner) {
-      const corner = handle.corner;
+    if (handle === null) {
+      this.drafts.add(rect);
+      const draw = this.drawing((planId) =>
+        aisles ? plans.drawAisle(rect, planId) : plans.drawTable(rect, undefined, planId),
+      );
+      return () => {
+        this.drafts.delete(rect);
+        draw();
+      };
+    }
+    const { planId, id, corner } = handle;
+    if (corner) {
       const placements = drag.shared.flatMap((seam, index): TablePlacement[] => {
         const was = corner.tables[index];
         return was && !sameRect(seam.rect, was.rect) ? [{ id: seam.id, rect: seam.rect }] : [];
       });
-      if (placements.length > 0) this.plans.placeTables(handle.planId, placements);
-    } else if (handle === null && this.aisles) this.plans.drawAisle(rect);
-    else if (handle === null) this.plans.drawTable(rect);
-    else if (!sameRect(rect, handle.rect)) this.placed(handle, rect);
-    this.drag = null;
-    this.hover = null;
+      return this.resizing(planId, placements, () => placements);
+    }
+    if (sameRect(rect, handle.rect)) return NOTHING_DROPPED;
+    if (handle.aisle) {
+      const plan = new HeldPlan(plans, planId);
+      return () => {
+        const now = plan.id;
+        plan.release();
+        if (now !== null) plans.placeAisle(now, plan.item(id), rect);
+      };
+    }
+    if (isMove(handle.edges)) {
+      const settled = this.dropping(planId, id, rect);
+      const plan = new HeldPlan(plans, planId);
+      return () => this.moveTable(plan, id, rect, takesLayout, settled);
+    }
+    return this.resizing(planId, [{ id, rect }], (plan, now) => {
+      const at = plans.regionView(now).tables.find((top) => top.id === plan.item(id));
+      return [{ id, rect: movedAsFar(rect, handle.rect, at?.surface ?? handle.rect) }];
+    });
+  }
+
+  private drawing(draw: (planId: string | undefined) => unknown): () => void {
+    const active = this.plans.activePlanId();
+    if (active === null) return () => void draw(undefined);
+    const plan = new HeldPlan(this.plans, active);
+    return () => {
+      const now = plan.id;
+      plan.release();
+      if (now !== null) draw(now);
+    };
+  }
+
+  private resizing(
+    planId: string,
+    dropped: ReadonlyArray<TablePlacement>,
+    placements: (plan: HeldPlan, now: string) => ReadonlyArray<TablePlacement>,
+  ): () => void {
+    if (dropped.length === 0) return NOTHING_DROPPED;
+    const settled = dropped.map(({ id, rect }) => this.dropping(planId, id, rect));
+    const plan = new HeldPlan(this.plans, planId);
+    const settleAll = (): void => {
+      for (const settle of settled) settle();
+    };
+    return () => {
+      const now = plan.id;
+      plan.release();
+      if (now === null) return settleAll();
+      const placed = placements(plan, now).map(({ id, rect }) => ({ id: plan.item(id), rect }));
+      this.plans.placeTables(now, placed, undefined, (notify) => {
+        notify();
+        settleAll();
+      });
+    };
+  }
+
+  private dropping(planId: string, id: string, rect: LduRect): () => void {
+    this.dropped.set(id, { planId, rect });
+    return () => {
+      for (const [now, drop] of this.dropped) {
+        if (drop.rect !== rect) continue;
+        this.dropped.delete(now);
+        this.redraw();
+        return;
+      }
+    };
   }
 
   cancel(): void {
@@ -1068,6 +1218,8 @@ export class TableTool {
   guides(): ReadonlyArray<GuideSegment> {
     const out: GuideSegment[] = [];
     if (!this.plans.tablesShown()) return out;
+    for (const { rect } of this.dropped.values()) outline(rect, this.y, out);
+    for (const rect of this.drafts) outline(rect, this.y, out);
     for (const { dimensions } of this.dimensioned()) {
       if (dimensions.width) rulerGuides(dimensions.width, this.y, "ruler", out);
       if (dimensions.depth) rulerGuides(dimensions.depth, this.y, "ruler", out);
@@ -1088,7 +1240,7 @@ export class TableTool {
     for (const top of this.tops()) {
       const shared = drag?.shared.find((seam) => seam.id === top.id)?.rect;
       const dragged =
-        shared ?? (drag?.rect && drag.handle?.id === top.id ? drag.rect : top.surface);
+        shared ?? (drag?.rect && drag.handle?.id === top.id ? drag.rect : this.standing(top));
       out.push(numberLabel(top, dragged, this.y));
     }
     const plan = this.plans.plans().find((p) => p.id === this.plans.activePlanId());
@@ -1131,7 +1283,7 @@ export class TableTool {
     const moving = new Set(corner.tables.map((table) => table.id));
     const outsiders = this.tops()
       .filter((top) => !moving.has(top.id))
-      .map((top) => ({ number: top.number, rect: top.surface }));
+      .map((top) => ({ number: top.number, rect: this.standing(top) }));
     const others = outsiders.map((outsider) => outsider.rect);
     const seamEdges = (axis: Axis): number[] => {
       const onSeam = corner.tables.flatMap((table) =>
@@ -1171,7 +1323,7 @@ export class TableTool {
     if (this.aisles) return [];
     return this.tops()
       .filter((top) => top.id !== draggedId)
-      .map((top) => ({ number: top.number, rect: top.surface }));
+      .map((top) => ({ number: top.number, rect: this.standing(top) }));
   }
 
   private otherSurfaces(tableId: string | null): ReadonlyArray<LduRect> {
@@ -1186,10 +1338,8 @@ export class TableTool {
     return [...this.otherSurfaces(null), ...aisles.map((aisle) => aisle.rect)];
   }
 
-  private placed(handle: TableHandle, rect: LduRect): void {
-    if (handle.aisle) this.plans.placeAisle(handle.planId, handle.id, rect);
-    else if (isMove(handle.edges)) this.moveTable(handle.planId, handle.id, handle.rect, rect);
-    else this.plans.placeTable(handle.planId, handle.id, rect);
+  private standing({ id, surface }: TableTop): LduRect {
+    return this.dropped.get(id)?.rect ?? surface;
   }
 
   private shown(): ReadonlyArray<{ readonly id: string; readonly rect: LduRect }> {
@@ -1227,7 +1377,7 @@ export class TableTool {
       planId,
       id: top.id,
       number: top.number,
-      rect: top.surface,
+      rect: this.standing(top),
       edges: MOVE,
       typed: top.typeId !== undefined,
       aisle: false,
@@ -1275,6 +1425,14 @@ export class TableTool {
       under = table;
       deepest = depth;
     }
-    return under;
+    return under ?? this.stillDrawnUnder(x, z);
+  }
+
+  private stillDrawnUnder(x: number, z: number): TableHandle | null {
+    if (this.aisles || this.dropped.size === 0) return null;
+    const drawn = this.tops().find(
+      ({ id, surface }) => this.dropped.has(id) && depthInside(x, z, surface) >= 0,
+    );
+    return this.tables().find(({ id }) => id === drawn?.id) ?? null;
   }
 }

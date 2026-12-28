@@ -32,7 +32,7 @@ function planTool(rects: ReadonlyArray<LduRect>) {
     tool.begin(...from, CLEAR);
     tool.move(...to);
     const stoppedAt = tool.stoppedAt;
-    tool.end();
+    tool.release()();
     return { stoppedAt, tables: surfaces() };
   };
   return { plans, tool, surfaces, drag };
@@ -116,7 +116,7 @@ it("stamps a club table flush against the front of the one already placed, never
   const stampAt = (x: number, z: number): void => {
     tool.hoverAt(x, z, 0);
     tool.begin(x, z, 0);
-    tool.end();
+    tool.release()();
   };
   stampAt(FIRST_STAMP_CURSOR.x, FIRST_STAMP_CURSOR.z);
   stampAt(FIRST_STAMP_CURSOR.x, SIXTY_MM_INSIDE_ITS_FRONT_Z);
@@ -152,7 +152,7 @@ it("stamps a club table turned under the end of a row flush with the row's outer
   const stampAt = (x: number, z: number): void => {
     tool.hoverAt(x, z, 0);
     tool.begin(x, z, 0);
-    tool.end();
+    tool.release()();
   };
   for (const x of BACK_ROW_CURSORS_X) stampAt(x, BACK_ROW_CURSOR_Z);
   tool.turn();
@@ -307,6 +307,167 @@ it("at the corner two tables share, moves both tables' edges there together from
         { minX: -2 * GROW, minZ: DEEP / 2, maxX: 0, maxZ: DEEP },
       ],
     },
+  });
+});
+
+it("shows a dropped table where it was dropped until the drop lands, takes a press there or where it is still drawn as a press on it, snaps others to it, and lets go of it once the drop is settled", () => {
+  const { plans } = planTool([table(0, 0), table(3 * WIDE, 0)]);
+  const drops: Array<() => void> = [];
+  const tool = new TableTool(plans, 0, (plan, tableId, to, _takesLayout, settled) => {
+    drops.push(() => {
+      plans.placeTable(plan.id ?? "", plan.item(tableId), to);
+      plan.release();
+      settled();
+    });
+  });
+  tool.planChanged();
+  const drag = (from: readonly [number, number], to: readonly [number, number]) => {
+    tool.hoverAt(...from, CLEAR);
+    tool.begin(...from, CLEAR);
+    tool.move(...to);
+    tool.release()();
+  };
+  const seen = () => ({
+    numbers: tool.labels().flatMap(({ id, x, z }) => (id.endsWith("-number") ? [[x, z]] : [])),
+    outlined: tool.guides().filter(({ kind }) => kind === "draft").length,
+  });
+  const pressAt = (x: number, z: number) => {
+    tool.hoverAt(x, z, CLEAR);
+    return [tool.press, tool.pressedTable];
+  };
+  const FORWARD = 2 * DEEP;
+  const middle = [WIDE / 2, DEEP / 2] as const;
+
+  drag(middle, [WIDE / 2, DEEP / 2 + FORWARD]);
+  const waiting = {
+    pressedWhereItWasDropped: pressAt(WIDE / 2, DEEP / 2 + FORWARD),
+    pressedWhereItIsStillDrawn: pressAt(...middle),
+    pressedOnTheFloor: pressAt(WIDE / 2, 1.5 * DEEP),
+    ...seen(),
+  };
+  drag([3.5 * WIDE, DEEP / 2], [1.5 * WIDE + STUD_LDU, DEEP / 2 + FORWARD]);
+  tool.hoverAt(WIDE / 2, DEEP / 2 + FORWARD, CLEAR);
+  tool.begin(WIDE / 2, DEEP / 2 + FORWARD, CLEAR);
+  tool.move(WIDE / 2, DEEP / 2 + 2 * FORWARD);
+  for (const drop of drops.splice(0)) {
+    drop();
+    tool.planChanged();
+  }
+  const held = tool.press;
+  tool.release()();
+  for (const drop of drops.splice(0)) {
+    drop();
+    tool.planChanged();
+  }
+  const surfaces = plans.regionView(plans.activePlanId() ?? "").tables.map((top) => top.surface);
+
+  expect({ waiting, held, settled: { ...seen(), surfaces } }).toEqual({
+    waiting: {
+      pressedWhereItWasDropped: ["move", 1],
+      pressedWhereItIsStillDrawn: ["move", 1],
+      pressedOnTheFloor: ["draw", null],
+      numbers: [
+        [WIDE / 2, DEEP / 2 + FORWARD],
+        [3.5 * WIDE, DEEP / 2],
+      ],
+      outlined: 4,
+    },
+    held: "move",
+    settled: {
+      numbers: [
+        [WIDE / 2, DEEP / 2 + 2 * FORWARD],
+        [1.5 * WIDE, DEEP / 2 + FORWARD],
+      ],
+      outlined: 0,
+      surfaces: [table(0, 2 * FORWARD), table(WIDE, FORWARD)],
+    },
+  });
+});
+
+it("draws a table back where it stands once its drop is refused, and forgets a drop whose plan is deleted before it lands, so undo brings the table back where it stood", () => {
+  const { plans } = planTool([table(0, 0)]);
+  const planId = plans.activePlanId() ?? "";
+  const drops: Array<() => void> = [];
+  const redrawn: unknown[] = [];
+  const tool = new TableTool(
+    plans,
+    0,
+    (_plan, _tableId, _to, _takesLayout, settled) => drops.push(settled),
+    () => redrawn.push(seen()),
+  );
+  const seen = () => ({
+    numbers: tool.labels().flatMap(({ id, x, z }) => (id.endsWith("-number") ? [[x, z]] : [])),
+    outlined: tool.guides().filter(({ kind }) => kind === "draft").length,
+  });
+  const drag = () => {
+    tool.hoverAt(WIDE / 2, DEEP / 2, CLEAR);
+    tool.begin(WIDE / 2, DEEP / 2, CLEAR);
+    tool.move(WIDE / 2, 2.5 * DEEP);
+    tool.release()();
+    return seen();
+  };
+  tool.planChanged();
+  const waiting = drag();
+  drops.shift()?.();
+  drag();
+  const before = {
+    regions: plans.plans(),
+    activePlanId: planId,
+    tableTypes: plans.tableTypes(),
+  };
+  plans.removePlan(planId);
+  tool.planChanged();
+  const deleted = seen();
+  plans.restore(before);
+  tool.planChanged();
+
+  const standing = { numbers: [[WIDE / 2, DEEP / 2]], outlined: 0 };
+  expect({ waiting, redrawn, deleted, undone: seen() }).toEqual({
+    waiting: { numbers: [[WIDE / 2, 2.5 * DEEP]], outlined: 4 },
+    redrawn: [standing],
+    deleted: { numbers: [], outlined: 0 },
+    undone: standing,
+  });
+});
+
+it("lands a held resize on its own plan after an earlier plan is deleted, and drops one whose own plan is deleted", () => {
+  const { plans } = planTool([table(0, 0)]);
+  const first = plans.activePlanId() ?? "";
+  const another = (name: string): void => {
+    plans.createPlan({
+      name,
+      roomWidthMm: 4096,
+      roomDepthMm: 4096,
+      originChunkX: 0,
+      originChunkZ: 0,
+    });
+    plans.drawTable(table(0, 0));
+  };
+  const surfaces = () =>
+    plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
+  another("Second");
+  const tool = new TableTool(plans, 0);
+  tool.planChanged();
+  const resize = () => {
+    tool.hoverAt(WIDE, DEEP / 2, CLEAR);
+    tool.begin(WIDE, DEEP / 2, CLEAR);
+    tool.move(2 * WIDE, DEEP / 2);
+    return tool.release();
+  };
+  const followed = resize();
+  plans.removePlan(first);
+  tool.planChanged();
+  followed();
+  const after = surfaces();
+  tool.planChanged();
+  const orphan = resize();
+  plans.removePlan(plans.activePlanId() ?? "");
+  another("Third");
+  orphan();
+
+  expect({ after, third: surfaces() }).toEqual({
+    after: [{ ...table(0, 0), maxX: 2 * WIDE }],
+    third: [table(0, 0)],
   });
 });
 

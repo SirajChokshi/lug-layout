@@ -20648,7 +20648,7 @@ it("says what each table tool gesture did to its own table: a move from inside i
     tool.hoverAt(...from, near);
     tool.begin(...from, near);
     tool.move(...to);
-    tool.end();
+    tool.release()();
     return outcome();
   };
 
@@ -24594,6 +24594,191 @@ it("leaves a queued paste to the mouse that moved onto the layout while it waite
     { ...held, poses: ["brick 0,0 y0"] },
   ]);
 }, 120_000);
+
+it("keeps a table and what stands on it together, whatever is done to the table before the layout worker has let its last drop land: dragged back, dragged on, resized from an edge, turned or typed elsewhere, with a drag held while the answers arrive", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, container, placeAt } = started;
+    const plans = container.get(PLAN_SERVICE);
+    await placeAt(BASEPLATE, 640, 640);
+    editor.chooseItem(null);
+    const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+    await workerAnswers(started);
+    editor.setTableTool(true);
+    const press = (x: number, z: number, toX: number, toZ: number): void => {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      editor.dragStart(0, 0);
+      backend.aim(toX, toZ);
+      editor.dragMove(0, 0);
+    };
+    const drag = (x: number, z: number, toX: number, toZ: number): void => {
+      press(x, z, toX, toZ);
+      editor.dragEnd(0, 0, 0);
+    };
+    const tableId = () => plans.regionView(planId).tables[0]?.id ?? "";
+    const seen = async (what: string) => {
+      const answered = await workerAnswers(started);
+      const { minX, minZ, maxX, maxZ } = plans.regionView(planId).tables[0]?.surface ?? {};
+      const at = `${what}: ${minX} ${minZ} to ${maxX} ${maxZ}, ${posesOf(editor).join(" ")}`;
+      return answered ? at : `${at}, never answered`;
+    };
+    const log: string[] = [];
+
+    drag(300, 300, 940, 300);
+    drag(940, 300, 300, 300);
+    log.push(await seen("dragged there and back"));
+    drag(300, 300, 940, 300);
+    drag(1600, 300, 2240, 300);
+    drag(2240, 300, 960, 300);
+    drag(640, 1280, 640, 1600);
+    log.push(await seen("dragged on, back past there, then its front edge pulled out"));
+    drag(300, 300, 940, 300);
+    editor.editTables(planId, (held) =>
+      plans.updateTable(held.id, tableId(), { rect: { x: 0, z: 0 } }),
+    );
+    log.push(await seen("dragged, then typed to the corner"));
+    editor.undo(0);
+    drag(940, 300, 300, 300);
+    editor.editTables(planId, (held) => plans.turnTable(held.id, tableId()));
+    log.push(await seen("dragged back, then turned"));
+    await placeAt(BASEPLATE, 640, 2560);
+    editor.setTableTool(true);
+    press(300, 300, 940, 300);
+    const heldAnswered = await workerAnswers(started);
+    editor.dragEnd(0, 0, 0);
+    log.push(await seen(`held while the worker answered (${heldAnswered})`));
+    return log;
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual([
+    `dragged there and back: 0 0 to 1280 1280, ${BASEPLATE} 640,640 y0`,
+    `dragged on, back past there, then its front edge pulled out: 0 0 to 1280 1600, ${BASEPLATE} 640,640 y0`,
+    `dragged, then typed to the corner: 0 0 to 1280 1600, ${BASEPLATE} 1280,640 y0`,
+    `dragged back, then turned: 0 0 to 1600 1280, ${BASEPLATE} 640,640 y0`,
+    `held while the worker answered (true): 640 0 to 2240 1280, ${BASEPLATE} 1280,640 y0 ${BASEPLATE} 640,2560 y0`,
+  ]);
+}, 240_000);
+
+async function tablesAnsweringLater(names: ReadonlyArray<string>) {
+  const started = await editorAnsweredByMessage();
+  const { editor, backend, container, placeAt } = started;
+  const plans = container.get(PLAN_SERVICE);
+  const input = container.get(INPUT_CONTROLLER);
+  await placeAt(BASEPLATE, 640, 640);
+  editor.chooseItem(null);
+  const ids: string[] = [];
+  for (const [index, name] of names.entries()) {
+    const originChunkX = index * 20;
+    ids.push(
+      plans.createPlan({
+        name,
+        roomWidthMm: 4096,
+        roomDepthMm: 4096,
+        originChunkX,
+        originChunkZ: 0,
+      }),
+    );
+    await workerAnswers(started);
+    const left = originChunkX * 640;
+    plans.drawTable({ minX: left, minZ: 0, maxX: left + 1280, maxZ: 1920 });
+    await workerAnswers(started);
+  }
+  plans.activatePlan(ids[0] ?? null);
+  await workerAnswers(started);
+  editor.setTableTool(true);
+  const drag = (x: number, z: number, toX: number, toZ: number): void => {
+    backend.aim(x, z);
+    input.pointerMove(tablePointer(0));
+    input.pointerDown(tablePointer(0));
+    backend.aim(toX, toZ);
+    input.pointerMove(tablePointer(40));
+    input.pointerUp(tablePointer(40), false);
+  };
+  const deletePlan = (planId: string): void =>
+    editor.editTables(planId, (held) => plans.removePlan(held.id));
+  const turn = (planId: string): void => {
+    const tableId = plans.regionView(planId).tables[0]?.id ?? "";
+    editor.editTables(planId, (held) => plans.turnTable(held.id, held.item(tableId)));
+  };
+  const landed = async () => {
+    const held = editor.queuedEditsWaiting?.() === true;
+    await workerAnswers(started);
+    const left = plans.plans().map(({ name, footprint }) => {
+      const rect = footprint.tables[0]?.rect;
+      return `${name} ${rect?.x},${rect?.z} ${rect?.width}x${rect?.depth}`;
+    });
+    return { held, left };
+  };
+  return { ...started, plans, ids, drag, deletePlan, turn, landed };
+}
+
+it.each([
+  ["Delete plan again", ["First", "Second"], "delete", ["Second 0,0 512x768"]],
+  ["Turn on its table", ["First", "Second"], "turn", ["Second 0,0 512x768"]],
+  ["a drag of its table", ["First", "Second"], "drag", ["Second 0,0 512x768"]],
+  ["Delete plan again on the only plan", ["First"], "delete", []],
+] as const)(
+  "drops %s held behind Delete plan while a table drop waits",
+  async (_what, names, next, left) => {
+    const { ids, drag, deletePlan, turn, landed } = await tablesAnsweringLater(names);
+    const first = ids[0] ?? "";
+    drag(300, 300, 940, 300);
+    deletePlan(first);
+    if (next === "delete") deletePlan(first);
+    else if (next === "turn") turn(first);
+    else drag(940, 300, 1580, 300);
+
+    expect(await landed()).toEqual({ held: true, left });
+  },
+  240_000,
+);
+
+it("follows a plan moved up a place by an earlier held Delete plan", async () => {
+  const { ids, drag, deletePlan, turn, landed } = await tablesAnsweringLater(["First", "Second"]);
+  drag(300, 300, 940, 300);
+  deletePlan(ids[0] ?? "");
+  turn(ids[1] ?? "");
+
+  expect(await landed()).toEqual({ held: true, left: ["Second 0,0 768x512"] });
+}, 240_000);
+
+it("says at once whether a held Add table found room, once the table edits ahead of it have landed", async () => {
+  const { editor, plans, ids, drag, landed } = await tablesAnsweringLater(["First"]);
+  const planId = ids[0] ?? "";
+  plans.addVenueItem(planId, "rooms", {
+    name: "Room",
+    rect: { x: 0, z: 0, width: 1024, depth: 768 },
+  });
+  await landed();
+  drag(300, 300, 1580, 300);
+  const said: Array<string | null> = [];
+  const add = (): void =>
+    editor.editTables(planId, (held) => said.push(plans.addNextTable(held.id)));
+  add();
+  add();
+  const early = said.length;
+  const { held } = await landed();
+
+  expect({ held, early, said: said.map((id) => id !== null) }).toEqual({
+    held: true,
+    early: 0,
+    said: [true, false],
+  });
+}, 240_000);
+
+it("takes a table's layout along on a drag made while an earlier drop waits, though that setting is turned off before it runs", async () => {
+  const { editor, plans, drag, landed } = await tablesAnsweringLater(["First"]);
+  drag(300, 300, 940, 300);
+  drag(940, 300, 1580, 300);
+  plans.takeLayoutWithTables(false);
+
+  expect({ ...(await landed()), poses: posesOf(editor) }).toEqual({
+    held: true,
+    left: ["First 512,0 512x768"],
+    poses: [`${BASEPLATE} 1920,640 y0`],
+  });
+}, 240_000);
 
 it("places a piece where it was clicked though the pointer moved on before the layout worker answered, and lets go of it afterwards", async () => {
   const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {

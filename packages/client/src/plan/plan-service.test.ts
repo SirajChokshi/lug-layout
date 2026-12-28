@@ -1368,6 +1368,47 @@ function plansWithWaitingEdits() {
   return { plans, later, answer };
 }
 
+it("measures a typed wall distance from the wall a waiting drop leaves, when it is typed while that drop waits", () => {
+  const { plans, later, answer } = plansWithWaitingEdits();
+  const planId = plans.createPlan({
+    name: "Church hall",
+    roomWidthMm: 8000,
+    roomDepthMm: 4000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addVenueItem(planId, "rooms", {
+    name: "Room 1",
+    rect: { x: 0, z: 0, width: 8000, depth: 4000 },
+  });
+  const size = { width: 1024, depth: 512 };
+  const [typed, dropped] = [0, 1024].map((x) =>
+    plans.addTable(planId, {
+      name: x === 0 ? "Table 1" : "Table 2",
+      rect: { x, z: 0, ...size },
+      heightMm: 750,
+    }),
+  );
+  if (typed === undefined || dropped === undefined) throw new Error("no tables");
+  later(() => undefined);
+  plans.placeTable(planId, dropped, {
+    minX: lduFromMm(4096),
+    minZ: lduFromMm(-1024),
+    maxX: lduFromMm(5120),
+    maxZ: lduFromMm(-512),
+  });
+  plans.placeFromWalls(planId, typed, { back: 320 });
+  answer();
+  const footprint = plans.plans()[0]?.footprint;
+  const wallZ = footprint?.rooms[0]?.rect.z ?? Number.NaN;
+
+  expect(wallZ).toBeGreaterThan(0);
+  expect(footprint?.tables.map(({ rect }) => [rect.x, rect.z - wallZ])).toEqual([
+    [0, 320],
+    [4096, -1024],
+  ]);
+});
+
 it("applies none of a closed world's waiting plan edits to the world opened after it", () => {
   for (const opening of ["open", "reload"] as const) {
     const { plans, later, answer } = plansWithWaitingEdits();

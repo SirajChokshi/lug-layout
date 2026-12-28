@@ -252,6 +252,7 @@ export {
   type PlanRowSegment,
   type TableInput,
   type TablePatch,
+  type WallGap,
   type TableTypeInput,
   type VenueInput,
 } from "./plan/plan-service.ts";
