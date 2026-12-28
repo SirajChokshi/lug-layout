@@ -4,6 +4,7 @@ import type {
   KernelDescent,
   KernelDescentPlan,
   KernelKit,
+  KernelSeamOffset,
   LayoutKernel,
 } from "./layout-kernel.ts";
 
@@ -44,6 +45,7 @@ interface DragSkips {
   clear(): void;
 }
 
+const ON_STUD_GRID: KernelSeamOffset = { xLdu: 0, zLdu: 0 };
 const INITIAL_WORDS = 256;
 const INITIAL_FLOATS = 512;
 
@@ -130,6 +132,12 @@ export class TrackDrag {
   floatSpace(count: number): Float64Array {
     if (this.floats.length < count) this.floats = new Float64Array(count * 2);
     return this.floats;
+  }
+
+  stageArc(at: number, fromArcLdu: number, offset: KernelSeamOffset = ON_STUD_GRID): void {
+    this.floats[at] = fromArcLdu;
+    this.floats[at + 1] = offset.xLdu;
+    this.floats[at + 2] = offset.zLdu;
   }
 
   call(

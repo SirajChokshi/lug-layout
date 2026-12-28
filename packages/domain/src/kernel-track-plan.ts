@@ -26,6 +26,7 @@ import {
   PLAN_ASK_SEAMS,
   PLAN_PIECE_FLOATS,
   PLAN_PIECE_WORDS,
+  PLAN_RECT_FLOATS,
   PLAN_TRACK_CROSSES_SEAM,
   PLAN_MEETS_TABLE,
   PLAN_TRACK_MEETS_OR_OFF,
@@ -176,7 +177,7 @@ function runOutline(
     kernel.trackPlanPieceFloat,
   );
   if (box !== null) {
-    for (let k = 0; k < PLAN_PIECE_FLOATS; k++) {
+    for (let k = 0; k < PLAN_RECT_FLOATS; k++) {
       kernel.trackPlanFloats[kernel.trackPlanPieceFloat + k] = box[k] ?? Number.NaN;
     }
   }
@@ -488,7 +489,7 @@ export function rectsOutOfReach(
   for (let i = 0; i < count; i++) {
     for (let k = 0; k < PLAN_PIECE_WORDS; k++) words[wordAt + k] = 0;
     for (let k = 0; k < PLAN_PIECE_FLOATS; k++)
-      floats[floatAt + k] = rects[i * 4 + k] ?? Number.NaN;
+      floats[floatAt + k] = k < PLAN_RECT_FLOATS ? (rects[i * 4 + k] ?? Number.NaN) : 0;
     wordAt += PLAN_PIECE_WORDS;
     floatAt += PLAN_PIECE_FLOATS;
   }

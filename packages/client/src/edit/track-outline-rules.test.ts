@@ -13,9 +13,11 @@ import {
   PLAN_MEETS_TABLE,
   PLAN_PIECE_FLOATS,
   RUN_SELECTED,
+  WORLD_TRACK_FRAME,
   emptyFacts,
   type LayoutKernel,
   type PlanIssue,
+  type TrackFrame,
   type TrackOutline,
 } from "@brr/domain";
 import { chunkKey, mmFromLdu, pose16, zeta16, type Pose16 } from "@brr/math";
@@ -134,6 +136,7 @@ function piecesLaidIn(
   tables: ReadonlyArray<LduTable>,
   pieces: ReadonlyArray<readonly [string, Pose16]>,
   overhangMm = 0,
+  frame = WORLD_TRACK_FRAME,
 ): LaidPlan {
   const { plans, planId, engine } = planOf(tables, overhangMm);
   const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
@@ -148,6 +151,7 @@ function piecesLaidIn(
       layer: 0,
       group: null,
       color: null,
+      frame,
     })),
   };
   drawing.applyTrack(change);
@@ -468,6 +472,21 @@ function offTable(limitMm: number, label = "Train Track 9V Straight #1"): string
 const EDGE_TABLE: LduTable = { name: "Table", minX: 0, minZ: 0, maxX: 4000, maxZ: 2000 };
 const EDGE_STUDS = BigInt(EDGE_TABLE.maxX / 20);
 
+function straightsNudged(xLdu: number): ReadonlyArray<string> {
+  const table = { ...EDGE_TABLE, maxX: EDGE_TABLE.maxX + RUN_OFF_THE_GRID.xLdu };
+  const track = chainedPoses(bundle, studPose(EDGE_STUDS - 32n, 50n, EAST), [STRAIGHT, STRAIGHT]);
+  return outlineRows(piecesLaidIn([table], track, 0, { ...RUN_OFF_THE_GRID, xLdu }));
+}
+
+describe("two straights of a run off the stud grid", () => {
+  it("fit a table whose edge they end on exactly, and overhang it a sixteenth of an LDU further", () => {
+    expect(straightsNudged(RUN_OFF_THE_GRID.xLdu)).toEqual([]);
+    expect(straightsNudged(RUN_OFF_THE_GRID.xLdu + 1 / 16)).toEqual([
+      expect.stringMatching(/^trackOffTable: Train Track 9V Straight #2 overhangs the tables/),
+    ]);
+  });
+});
+
 describe("track off the table, from each laid piece's outline and the plan's overhang limit", () => {
   const z = 1000;
   const flush: LduTable = { name: "Table", minX: 0, minZ: 0, maxX: 4000, maxZ: z + 80 };
@@ -609,48 +628,57 @@ function userRunFrom(x: bigint): ReadonlyArray<string> {
   );
 }
 
+const RUN_OFF_THE_GRID: TrackFrame = { id: 7, xLdu: 3.25, zLdu: -7.5 };
+
 describe("the moved laid track's footprint", () => {
-  it("is staged for the plan check exactly as the plan rows measure each piece, on every heading", () => {
-    const catalog = bundle.trackCatalog.pieces.map((piece) => piece.part);
-    const laid: Array<readonly [string, Pose16]> = [];
-    for (const id of catalog) {
-      for (let heading = 0; heading < 16; heading++) {
-        laid.push([id, studPose(BigInt(20 + laid.length * 3), BigInt(30 + heading), heading)]);
+  it.each([
+    ["on the stud grid", WORLD_TRACK_FRAME],
+    ["off the stud grid", RUN_OFF_THE_GRID],
+  ])(
+    "is staged for the plan check exactly as the plan rows measure each piece %s, on every heading",
+    (_where, frame) => {
+      const catalog = bundle.trackCatalog.pieces.map((piece) => piece.part);
+      const laid: Array<readonly [string, Pose16]> = [];
+      for (const id of catalog) {
+        for (let heading = 0; heading < 16; heading++) {
+          laid.push([id, studPose(BigInt(20 + laid.length * 3), BigInt(30 + heading), heading)]);
+        }
       }
-    }
-    const plan = piecesLaidIn(ABUTTING, laid);
-    const poses = laid.map(([, pose]) => pose);
-    const catalogs = laid.map(([id]) =>
-      bundle.trackCatalog.pieces.indexOf(catalogPieceOf(bundle, id)),
-    );
-    const planKernel = trackSessionKernel(onKernel[1]);
-    const run = planKernel.trackPlanRun.bind(planKernel);
-    const staged: number[][] = [];
-    planKernel.trackPlanRun = () => {
-      for (let index = 0; index < laid.length; index++) {
-        const at = planKernel.trackPlanPieceFloat + index * PLAN_PIECE_FLOATS;
-        staged.push(Array.from(planKernel.trackPlanFloats.subarray(at, at + PLAN_PIECE_FLOATS)));
-      }
-      return run();
-    };
-    try {
-      plan.drawing.movedPlanFindings(
-        laid.length,
-        {
-          catalogIndex: (index) => catalogs[index] ?? 0,
-          pose: (index) => poses[index] ?? studPose(0n, 0n, EAST),
-        },
-        plan.plans.tableRegions(),
+      const plan = piecesLaidIn(ABUTTING, laid, 0, frame);
+      const poses = laid.map(([, pose]) => pose);
+      const catalogs = laid.map(([id]) =>
+        bundle.trackCatalog.pieces.indexOf(catalogPieceOf(bundle, id)),
       );
-    } finally {
-      planKernel.trackPlanRun = run;
-    }
-    const rows = laid.map((_, index) => {
-      const { box } = plan.drawing.footprintAt(index);
-      return [box.minX, box.minZ, box.maxX, box.maxZ];
-    });
-    expect(staged).toEqual(rows);
-  });
+      const planKernel = trackSessionKernel(onKernel[1]);
+      const run = planKernel.trackPlanRun.bind(planKernel);
+      const staged: number[][] = [];
+      planKernel.trackPlanRun = () => {
+        for (let index = 0; index < laid.length; index++) {
+          const at = planKernel.trackPlanPieceFloat + index * PLAN_PIECE_FLOATS;
+          staged.push(Array.from(planKernel.trackPlanFloats.subarray(at, at + PLAN_PIECE_FLOATS)));
+        }
+        return run();
+      };
+      try {
+        plan.drawing.movedPlanFindings(
+          laid.length,
+          {
+            catalogIndex: (index) => catalogs[index] ?? 0,
+            pose: (index) => poses[index] ?? studPose(0n, 0n, EAST),
+            offset: () => frame,
+          },
+          plan.plans.tableRegions(),
+        );
+      } finally {
+        planKernel.trackPlanRun = run;
+      }
+      const rows = laid.map((_, index) => {
+        const { box } = plan.drawing.footprintAt(index);
+        return [box.minX, box.minZ, box.maxX, box.maxZ, frame.xLdu, frame.zLdu];
+      });
+      expect(staged).toEqual(rows);
+    },
+  );
 });
 
 describe("a model's own track, judged by its exact outlines like laid track", () => {

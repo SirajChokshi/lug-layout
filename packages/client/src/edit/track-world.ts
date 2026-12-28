@@ -461,6 +461,7 @@ export class TrackWorld implements ITrackWorld {
       if (!piece) throw new Error(`no carried track piece ${index}`);
       return piece.placement;
     },
+    offset: () => WORLD_TRACK_FRAME,
   };
   private pendingRestored: TrackDrawing | null = null;
   private paint = new BuilderPaint();

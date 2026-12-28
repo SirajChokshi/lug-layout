@@ -142,7 +142,7 @@ export class StrokeRouter {
     const clearance = site.clearance.engineHandle();
     const tops = site.support.studlessTops.engineHandle();
     const frames = this.outlines.frames;
-    const fixed = 2 * ZETA16_COEFFICIENT_COUNT + 1 + this.entryBuffer.length;
+    const fixed = 2 * ZETA16_COEFFICIENT_COUNT + 3 + this.entryBuffer.length;
     const floats = engine.floatSpace(fixed + 3 * stroke.points);
     floats.set(engine.poseNumbers(start.position), 0);
     stageTrackCoefficients(
@@ -152,8 +152,8 @@ export class StrokeRouter {
         ? coefficientNumbers(subtractZeta16(goal.pose.position, start.position))
         : NO_COEFFICIENTS,
     );
-    floats[2 * ZETA16_COEFFICIENT_COUNT] = fromArcLdu;
-    floats.set(this.entryBuffer, 2 * ZETA16_COEFFICIENT_COUNT + 1);
+    engine.stageArc(2 * ZETA16_COEFFICIENT_COUNT, fromArcLdu, site.support.offset);
+    floats.set(this.entryBuffer, 2 * ZETA16_COEFFICIENT_COUNT + 3);
     stroke.copyInto(floats, fixed);
     const words = engine.wordSpace(3);
     words[0] = (goal ? TRACK_DRAG_GOAL : 0) | (site.support.clears ? TRACK_DRAG_CLEARS : 0);

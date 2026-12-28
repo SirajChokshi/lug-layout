@@ -1,4 +1,4 @@
-import type { PlacementPose } from "@brr/domain";
+import type { KernelSeamOffset, PlacementPose } from "@brr/domain";
 import {
   QUARTER_TURN_16,
   STUD_LDU,
@@ -26,10 +26,7 @@ export interface LatticePoint {
   readonly z: number;
 }
 
-export interface RunOffset {
-  readonly xLdu: number;
-  readonly zLdu: number;
-}
+export type RunOffset = KernelSeamOffset;
 
 export interface TurnableRun extends RunOffset {
   readonly turns: Float64Array;

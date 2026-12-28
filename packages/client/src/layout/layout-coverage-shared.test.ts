@@ -1,6 +1,7 @@
 import {
   NETWORK_POSE_WORDS,
   PLAN_ASK_SEAMS,
+  PLAN_PIECE_FLOATS,
   PLAN_PIECE_WORDS,
   TrackQuestionReader,
   type EditorAnswer,
@@ -20,11 +21,11 @@ function question(surface: number, position: number, unique: number | null = nul
   words.set([1, 1, 1, PLAN_ASK_SEAMS, points, 1, 1, 0, 1, 1], w);
   w += 10 + NETWORK_POSE_WORDS + PLAN_PIECE_WORDS;
   words.set([8, 0, 0, 0, 0, 0], w);
-  const floats = new Float64Array(1 + points * 2 + 4 + 6 + 32);
+  const floats = new Float64Array(1 + points * 2 + PLAN_PIECE_FLOATS + 6 + 32);
   floats[0] = 1;
   for (let i = 0; i < points * 2; i++) floats[1 + i] = unique === null ? i * 20 : unique + i;
   floats[1 + points * 2] = position;
-  const surfaces = 1 + points * 2 + 4 + 6;
+  const surfaces = 1 + points * 2 + PLAN_PIECE_FLOATS + 6;
   for (let i = 0; i < 32; i++) floats[surfaces + i] = surface + i * 20;
   return { words, floats };
 }

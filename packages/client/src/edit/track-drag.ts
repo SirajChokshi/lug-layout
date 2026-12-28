@@ -308,6 +308,7 @@ export class DragField {
     const studlessTops = new TrackClearance();
     this.support = {
       studlessTops,
+      offset: runFrame,
       clears: null,
       supported: (frame, pose) => supported(frame, pose, studlessTops),
     };

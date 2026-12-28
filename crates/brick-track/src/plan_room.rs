@@ -490,9 +490,15 @@ fn open_ends(outlines: &[Outline], pieces: &[LaidPiece], sides: &[Range<usize>])
                 .map(move |end| (index, compose_pose16(&piece.pose, end)))
         })
         .collect();
-    let mut joints: FxHashMap<[i64; 8], usize> = FxHashMap::default();
-    for (_, end) in &ends {
-        *joints.entry(end.position).or_default() += 1;
+    let joint = |index: usize, end: &Pose16| {
+        (
+            end.position,
+            pieces[index].offset_ldu.map(|ldu| (ldu + 0.0).to_bits()),
+        )
+    };
+    let mut joints: FxHashMap<([i64; 8], [u64; 2]), usize> = FxHashMap::default();
+    for (index, end) in &ends {
+        *joints.entry(joint(*index, end)).or_default() += 1;
     }
     ends.iter()
         .filter_map(|&(index, end)| {
@@ -512,9 +518,10 @@ fn open_ends(outlines: &[Outline], pieces: &[LaidPiece], sides: &[Range<usize>])
                 .filter(|(_, other)| ahead(other))
                 .count()
                 == 1;
-            let open = heading % QUARTER_TURNS == 0 && joints[&end.position] == 1;
+            let open = heading % QUARTER_TURNS == 0 && joints[&joint(index, &end)] == 1;
+            let [dx, dz] = pieces[index].offset_ldu;
             (open && on_grid && leads).then(|| OpenEnd {
-                at,
+                at: [at[0] + dx, at[1] + dz],
                 facing,
                 sides: sides[index].clone(),
             })
@@ -549,7 +556,7 @@ pub fn laid_room(
                 || !tables
                     .iter()
                     .any(|table| table.grown.overlaps(&piece.bounds));
-            let points = posed_points(outline, &piece.pose);
+            let points = posed_points(outline, piece);
             sides.extend(
                 outline
                     .edges
@@ -606,7 +613,7 @@ pub fn laid_room(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan_track::OutlineEdge;
+    use crate::plan_track::{OutlineEdge, ON_STUD_GRID};
 
     const UNIT: i64 = 1 << 10;
 
@@ -647,14 +654,19 @@ mod tests {
     }
 
     fn posed(outline: &Outline, pose: Pose16) -> LaidPiece {
-        let points: Vec<Side> = posed_points(outline, &pose)
+        let unbounded = LaidPiece {
+            outline: 0,
+            pose,
+            offset_ldu: ON_STUD_GRID,
+            bounds: rect(0.0, 0.0, 0.0, 0.0),
+        };
+        let points: Vec<Side> = posed_points(outline, &unbounded)
             .iter()
             .map(|&point| [point, point])
             .collect();
         LaidPiece {
-            outline: 0,
-            pose,
             bounds: bounds_of(&points).expect("an outline has points"),
+            ..unbounded
         }
     }
 

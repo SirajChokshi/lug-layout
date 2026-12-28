@@ -602,6 +602,11 @@ export interface KernelSeamPose {
   readonly heading: number;
 }
 
+export interface KernelSeamOffset {
+  readonly xLdu: number;
+  readonly zLdu: number;
+}
+
 function writeSeamPose(floats: Float64Array, at: number, pose: KernelSeamPose): void {
   const position = pose.position;
   for (let k = 0; k < ZETA_COEFFICIENTS; k++) floats[at + k] = position[k] as number;
@@ -893,7 +898,7 @@ const PLAN_HEADER_WORDS = 4;
 const PLAN_OUTLINE_HEADER_WORDS = 3;
 const PLAN_EDGE_WORDS = 3;
 const PLAN_POINT_FLOATS = 2;
-const PLAN_RECT_FLOATS = 4;
+export const PLAN_RECT_FLOATS = 4;
 const PLAN_REGION_HEADER_WORDS = 6;
 const PLAN_REGION_LIMITS = 2;
 const PLAN_LINE_FLOATS = 4;
@@ -1071,7 +1076,7 @@ export const PLAN_TRACK_MEETS_OR_OFF =
 export const PLAN_SEAM_CROSSED = 1;
 export const PLAN_SEAM_JOINED = 2;
 export const PLAN_PIECE_WORDS = 1 + NETWORK_POSE_WORDS;
-export const PLAN_PIECE_FLOATS = 4;
+export const PLAN_PIECE_FLOATS = PLAN_RECT_FLOATS + 2;
 interface KernelPlanRect {
   readonly minX: number;
   readonly minZ: number;
@@ -4312,6 +4317,7 @@ export class LayoutKernel {
   trackSeamRuns(
     kit: number,
     start: KernelSeamPose,
+    offset: KernelSeamOffset,
     goal: KernelSeamPose | null,
     run: ArrayLike<number>,
     length: number,
@@ -4321,11 +4327,14 @@ export class LayoutKernel {
     words[at] = length;
     for (let k = 0; k < length; k++) words[at + 1 + k] = run[k] ?? 0;
     const poseFloats = ZETA_COEFFICIENTS + 1;
-    const staged = goal === null ? poseFloats : 2 * poseFloats;
+    const goalAt = poseFloats + 2;
+    const staged = goal === null ? goalAt : goalAt + poseFloats;
     const floatAt = (this.exports.brr_layout_floats(staged) >>> 0) / 8;
     const floats = this.memoryFloats();
     writeSeamPose(floats, floatAt, start);
-    if (goal !== null) writeSeamPose(floats, floatAt + poseFloats, goal);
+    floats[floatAt + poseFloats] = offset.xLdu;
+    floats[floatAt + poseFloats + 1] = offset.zLdu;
+    if (goal !== null) writeSeamPose(floats, floatAt + goalAt, goal);
     const count = this.exports.brr_layout_track_seam_runs(kit, staged, length + 1);
     if (count < 0) throw this.failure(count);
     const out = this.exports.brr_layout_out() >>> WORD_SHIFT;

@@ -68,7 +68,7 @@
     "packages/domain/src/plan/placed-outline.ts": 421,
     "packages/domain/src/plan/plan-rules.ts": 1924,
     "packages/domain/src/plan/seam-meetings.ts": 118,
-    "packages/domain/src/plan/track-outline.ts": 349,
+    "packages/domain/src/plan/track-outline.ts": 337,
     "packages/domain/src/road-fit.ts": 8,
     "packages/domain/src/road-joins.ts": 106,
     "packages/domain/src/road-meeting.ts": 14,
