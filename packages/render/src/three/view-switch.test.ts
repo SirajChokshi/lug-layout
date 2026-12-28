@@ -1,4 +1,5 @@
 import { CHUNK_LDU } from "@brr/math";
+import { Material, Mesh } from "three/webgpu";
 import { afterEach, expect, it, vi } from "vitest";
 import { plasticColors } from "../palette-colors.test-support.ts";
 import { PERSPECTIVE_VIEW, type ChunkInstances } from "../scene-backend.ts";
@@ -85,6 +86,31 @@ it("switches between the 3D view and the 2D plan without building anything on th
     switchTo(PLAN_HALF_HEIGHT_LDU),
     switchTo(PERSPECTIVE_VIEW),
   ]).toEqual([NOTHING_BUILT, NOTHING_BUILT, NOTHING_BUILT]);
+});
+
+function materialVersions(backend: ThreeSceneBackend): ReadonlyArray<string> {
+  const versions = new Set<string>();
+  backend["scene"].traverse((object) => {
+    if (object instanceof Mesh && object.material instanceof Material) {
+      versions.add(`${object.material.type} ${object.material.id}: ${object.material.version}`);
+    }
+  });
+  return [...versions];
+}
+
+it("switches views without marking a material changed, which has three work out every draw that uses it again", async () => {
+  const { backend } = await countedBackend(LOOK);
+  buildTown(backend);
+  const versionsIn = (halfHeight: number) => {
+    showTown(backend, halfHeight);
+    backend.renderFrame(frameStats());
+    return materialVersions(backend);
+  };
+  const switchBothWays = () => [PERSPECTIVE_VIEW, PLAN_HALF_HEIGHT_LDU].map(versionsIn);
+  switchBothWays();
+  const drawnBefore = switchBothWays();
+
+  expect(switchBothWays()).toEqual(drawnBefore);
 });
 
 interface ShadowSwitchTown {
