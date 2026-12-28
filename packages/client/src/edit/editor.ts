@@ -911,6 +911,7 @@ import {
 } from "../notes/note-tool.ts";
 import { planLayerAdded } from "../plan/plan-document.ts";
 import {
+  HeldPlan,
   NO_MARK_MOVES,
   type IPlanService,
   type MarkMoves,
@@ -1123,6 +1124,11 @@ export interface LatencySample {
 }
 
 export type SelectDragKind = "box" | "move";
+
+export interface HeldPlanIds {
+  readonly id: string;
+  item(id: string): string;
+}
 
 export interface DeferredPointerGesture {
   kind(): "click" | "tool" | "box" | "move";
@@ -1976,6 +1982,7 @@ export interface IEditor extends IBomSource, ISheetDownloadSource, IWorldFiles {
   setTableTool(on: boolean): void;
   armTableType(typeId: number | null): void;
   armAisles(on: boolean): void;
+  editTables(planId: string, edit: (plan: HeldPlanIds) => void): void;
   checkLayout(): void;
   setNoteTool(tool: NoteToolKind | null): void;
   finishNote(): void;
@@ -7720,7 +7727,12 @@ export class Editor implements IEditor, IEditedWorld {
       this.canvas = canvas;
       this.guideY = -index.tablePlane.depthBelowTopLdu;
       this.measure = new MeasureTool(this.guideY);
-      this.tables = new TableTool(this.plans, -index.tablePlane.depthBelowTopLdu, this.moveTable);
+      this.tables = new TableTool(
+        this.plans,
+        -index.tablePlane.depthBelowTopLdu,
+        this.moveTable,
+        () => this.showGuides(),
+      );
       this.fillTool = new FillTool(-index.tablePlane.depthBelowTopLdu);
       this.notes.start(NOTE_PLANE_Y_LDU);
       const startFiles = await this.reachLibrary(async (attempt) => {
@@ -12366,6 +12378,8 @@ export class Editor implements IEditor, IEditedWorld {
     };
     this.pointerGesture = gesture;
     const initialMode = this.state.mode;
+    const activePlan = initialMode === "table" ? this.plans.activePlanId() : null;
+    const tablePlan = activePlan === null ? null : new HeldPlan(this.plans, activePlan);
 
     const enqueue = (
       run: () => void,
@@ -12422,6 +12436,14 @@ export class Editor implements IEditor, IEditedWorld {
         this.placeHeldGhost();
       }
       gesture.started = true;
+      if (tablePlan !== null) {
+        const planId = tablePlan.id;
+        tablePlan.release();
+        if (this.state.mode === "table" && planId !== this.plans.activePlanId()) {
+          gesture.cancelled = true;
+          return;
+        }
+      }
       gesture.kind = this.dragStart(ndcX, ndcY) ? "tool" : "click";
     }, "start");
 
@@ -12487,10 +12509,16 @@ export class Editor implements IEditor, IEditedWorld {
       end: (x, y, eventTimeMs, moved, offCanvas) => {
         finish();
         if (gesture.cancelled) return;
+        const takesLayout = this.plans.tablesTakeLayout();
         const end = (): void => {
           switch (gesture.kind) {
             case "tool":
-              this.dragEnd(x, y, eventTimeMs);
+              this.takesLayoutAtRelease = takesLayout;
+              try {
+                this.dragEnd(x, y, eventTimeMs);
+              } finally {
+                this.takesLayoutAtRelease = null;
+              }
               return;
             case "move":
               if (offCanvas) {
@@ -12746,10 +12774,15 @@ export class Editor implements IEditor, IEditedWorld {
       const tables = this.tables;
       if (tables?.dragging) {
         if (this.groundHit(ndcX, ndcY)) tables.move(this.hitX, this.hitZ);
+        let drop: (() => void) | null = tables.release(this.takesLayoutAtRelease ?? undefined);
         this.settleOr("table end", () => {
-          if (tables.dragging) tables.end();
+          if (this.plans.editsWaiting()) throw LAYOUT_PENDING;
+          const run = drop;
+          drop = null;
+          run?.();
           this.showGuides();
         });
+        this.showGuides();
         return;
       }
       this.showGuides();
@@ -22828,14 +22861,30 @@ export class Editor implements IEditor, IEditedWorld {
     this.select([]);
   }
 
-  private readonly moveTable: TableMove = (planId, tableId, from, to) => {
-    this.settleEdit(() => this.moveTableNow(planId, tableId, from, to));
+  private readonly moveTable: TableMove = (plan, tableId, to, takesLayout, settled) => {
+    this.settleEdit(() => {
+      if (this.plans.editsWaiting()) throw LAYOUT_PENDING;
+      const planId = plan.id;
+      const placed =
+        planId !== null && this.moveTableNow(planId, plan.item(tableId), to, takesLayout, settled);
+      plan.release();
+      if (!placed) settled();
+    });
   };
 
-  private moveTableNow(planId: string, tableId: string, from: LduRect, to: LduRect): void {
-    const dx = nearestStud(to.minX - from.minX);
-    const dz = nearestStud(to.minZ - from.minZ);
-    const taken = this.plans.tablesTakeLayout() && (dx !== 0 || dz !== 0);
+  private moveTableNow(
+    planId: string,
+    tableId: string,
+    to: LduRect,
+    takesLayout: boolean,
+    settled: () => void,
+  ): boolean {
+    const table = this.plans.regionView(planId).tables.find(({ id }) => id === tableId);
+    if (!table) return false;
+    const { minX, minZ, maxX, maxZ } = table.surface;
+    const dx = nearestStud(to.minX - minX);
+    const dz = nearestStud(to.minZ - minZ);
+    const taken = takesLayout && (dx !== 0 || dz !== 0);
     const keys = taken ? this.plans.standingOnlyOn(planId, tableId) : NO_PLACEMENT_KEYS;
     const standing = keys === null ? NO_MEMBERS : this.placementMembers(keys);
     const { owed } = this.layoutLink;
@@ -22847,23 +22896,23 @@ export class Editor implements IEditor, IEditedWorld {
       throw error;
     }
     const left = standing.length - carried.length;
-    const place = (layout: TableLayoutMove, marks = NO_MARK_MOVES): void => {
-      this.plans.placeTable(planId, tableId, to, marks, (notify) => {
+    const place = (layout: TableLayoutMove, marks = NO_MARK_MOVES): true => {
+      const landed = { ...to, maxX: to.minX + maxX - minX, maxZ: to.minZ + maxZ - minZ };
+      this.plans.placeTable(planId, tableId, landed, marks, (notify) => {
         this.tableLayout = layout;
         try {
           notify();
         } finally {
           this.tableLayout = null;
         }
+        settled();
       });
+      return true;
     };
     const kept = new Set(carried);
     const heldBack =
       left > 0 ? [explained(leavesHeldBack(standing.filter((member) => !kept.has(member))))] : [];
-    if (keys !== null && carried.length === 0) {
-      place({ carried: null, reasons: heldBack });
-      return;
-    }
+    if (keys !== null && carried.length === 0) return place({ carried: null, reasons: heldBack });
     const locked = this.lockedStanding(carried);
     let edit: GroupEdit | null = null;
     let placement: GroupPlacement | null = null;
@@ -22894,7 +22943,7 @@ export class Editor implements IEditor, IEditedWorld {
         MOVE_TABLE_AND_LAYOUT,
         settleOutcome([], [why, explained(TABLE_ALONE)], "refused"),
       );
-      return;
+      return false;
     }
     const reasons = [
       ...heldBack,
@@ -22905,8 +22954,10 @@ export class Editor implements IEditor, IEditedWorld {
         ? [explained(`unjoins from ${counted(leaves, "model that stays", "models that stay")}`)]
         : []),
     ];
-    place({ carried: { edit, placement }, reasons }, marks);
+    return place({ carried: { edit, placement }, reasons }, marks);
   }
+
+  private takesLayoutAtRelease: boolean | null = null;
 
   private tableAhead = false;
 
@@ -24380,6 +24431,22 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.mode !== "table") return;
     tables.armAisles(true);
     this.showGuides();
+  }
+
+  editTables(planId: string, edit: (plan: HeldPlanIds) => void): void {
+    let held: HeldPlan | null = new HeldPlan(this.plans, planId);
+    const run = (): void => {
+      if (held === null) return;
+      if (this.plans.editsWaiting()) throw LAYOUT_PENDING;
+      const plan = held;
+      held = null;
+      const id = plan.id;
+      plan.release();
+      if (id !== null) edit({ id, item: (item) => plan.item(item) });
+    };
+    if (this.editing === 0 && (this.queuedEdits.length > 0 || this.plans.editsWaiting())) {
+      this.queueAction(run);
+    } else run();
   }
 
   checkLayout(): void {
@@ -35781,6 +35848,7 @@ export class Editor implements IEditor, IEditedWorld {
       }),
     );
     this.queuedEdits.length = 0;
+    this.tables?.forgetDropped();
     this.dropWaits(ANOTHER_WORLD_OPENED);
     this.tableFillLoad = null;
     this.fillLoadWait = null;

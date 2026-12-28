@@ -33,6 +33,7 @@ import {
   reachBands,
   mmRectFromWorld,
   mmRectInWorld,
+  wallBounds,
   MODEL_SEGMENT,
   placementInside,
   regionAround,
@@ -195,6 +196,10 @@ export type VenueInput<L extends VenueList> = Omit<VenueItems[L], "id">;
 export type TablePatch = Omit<Partial<TableInput>, "rect"> & {
   readonly rect?: Readonly<Partial<MmRect>>;
 };
+export interface WallGap {
+  readonly left?: number;
+  readonly back?: number;
+}
 export type VenuePatch<L extends VenueList> = Omit<Partial<VenueInput<L>>, "rect"> & {
   readonly rect?: Readonly<Partial<MmRect>>;
 };
@@ -321,10 +326,11 @@ export interface IPlanService {
   addTable(planId: string, table: TableInput): string;
   addNextTable(planId: string, typeId?: number, turn?: TableTurn): string | null;
   updateTable(planId: string, tableId: string, patch: TablePatch): void;
+  placeFromWalls(planId: string, tableId: string, gapMm: WallGap): void;
   setTableOwner(planId: string, tableId: string, owner: number | null): void;
   removeTable(planId: string, tableId: string): void;
-  drawTable(rect: LduRect, typeId?: number): DrawnTable;
-  drawAisle(rect: LduRect): string | null;
+  drawTable(rect: LduRect, typeId?: number, planId?: string): DrawnTable;
+  drawAisle(rect: LduRect, planId?: string): string | null;
   placeAisle(planId: string, aisleId: string, rect: LduRect): void;
   placeTable(
     planId: string,
@@ -333,7 +339,12 @@ export interface IPlanService {
     marks?: MarkMoves,
     scope?: PlanEditScope,
   ): void;
-  placeTables(planId: string, placements: ReadonlyArray<TablePlacement>): void;
+  placeTables(
+    planId: string,
+    placements: ReadonlyArray<TablePlacement>,
+    marks?: MarkMoves,
+    scope?: PlanEditScope,
+  ): void;
   turnTable(planId: string, tableId: string): void;
   fittedTable(planId: string, tableId: string): LduRect | null;
   fitTable(planId: string, tableId: string): void;
@@ -657,6 +668,34 @@ export interface PlanRenames {
 export function followedPlanId(planId: string, renames: PlanRenames): string | null {
   if (renames.opened || renames.dropped.has(planId)) return null;
   return renames.renamed.get(planId) ?? planId;
+}
+
+export class HeldPlan {
+  private now: string | null;
+  private readonly unfollow: () => void;
+
+  constructor(
+    private readonly plans: IPlanService,
+    private readonly was: string,
+  ) {
+    this.now = was;
+    this.unfollow = plans.onRenamed((renames) => {
+      if (this.now !== null) this.now = followedPlanId(this.now, renames);
+    });
+  }
+
+  get id(): string | null {
+    const now = this.now;
+    return now !== null && this.plans.plans().some(({ id }) => id === now) ? now : null;
+  }
+
+  item(id: string): string {
+    return (this.now ?? this.was) + id.slice(this.was.length);
+  }
+
+  release(): void {
+    this.unfollow();
+  }
 }
 
 const NO_REGIONS: ReadonlyMap<string, PlanRegion> = new Map();
@@ -1811,6 +1850,21 @@ export class PlanService implements IPlanService {
     );
   }
 
+  placeFromWalls(planId: string, tableId: string, gapMm: WallGap): void {
+    this.editRegion(
+      planId,
+      (plan) => {
+        const walls = mmRectFromWorld(plan, wallBounds(plan));
+        const rect = {
+          ...(gapMm.left === undefined ? {} : { x: walls.x + gapMm.left }),
+          ...(gapMm.back === undefined ? {} : { z: walls.z + gapMm.back }),
+        };
+        return withResizedTable(plan, tableId, { rect }, this.types, this.grow);
+      },
+      true,
+    );
+  }
+
   setTableOwner(planId: string, tableId: string, owner: number | null): void {
     this.editRegion(
       planId,
@@ -1904,10 +1958,10 @@ export class PlanService implements IPlanService {
     this.afterChange(false);
   }
 
-  drawTable(rect: LduRect, typeId?: number): DrawnTable {
+  drawTable(rect: LduRect, typeId?: number, planId?: string): DrawnTable {
     const type = typeId === undefined ? undefined : this.types.find((t) => t.id === typeId);
     if (typeId !== undefined && !type) throw new Error(`no table type ${typeId}`);
-    const active = this.active;
+    const active = planId ?? this.active;
     if (active === null) {
       const region = this.newRegion({
         name: lowestFreeName(PLAN_NOUN, this.regions),
@@ -2012,8 +2066,7 @@ export class PlanService implements IPlanService {
     if (fitted) this.placeTable(planId, tableId, fitted);
   }
 
-  drawAisle(rect: LduRect): string | null {
-    const planId = this.active;
+  drawAisle(rect: LduRect, planId = this.active): string | null {
     if (planId === null) return null;
     const id = venueItemIdOf(planId, "aisles", this.regionOf(planId)?.footprint.aisles.length ?? 0);
     this.editRegion(planId, (plan) => withDrawnAisle(plan, id, rect, this.grow), true);
