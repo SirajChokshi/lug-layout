@@ -737,6 +737,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   prefetchImportedModels(files: ReadonlyArray<ImportedFile>): () => void;
   frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource>;
   planContents(planId: string): Decoded<PlanContents>;
+  trackSupportLoaded(): Promise<void>;
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
   kitSelectionContents(): Promise<Decoded<KitContents>>;
   cancelKitReads?(): void;
@@ -5992,6 +5993,7 @@ export class WorldSession implements IWorldSession {
 
   private async packPlan(currentPlanId: () => string): Promise<PackedPlan> {
     const edited = this.editedWorld();
+    await edited.trackSupportLoaded();
     const { planId, read } = await this.planService.settle(() => {
       const id = currentPlanId();
       return { planId: id, read: edited.planContents(id) };

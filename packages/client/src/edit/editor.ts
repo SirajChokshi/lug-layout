@@ -33459,6 +33459,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.camera.setDistance(distanceLdu);
   }
 
+  async trackSupportLoaded(): Promise<void> {
+    if (this.trackWorld.records().length > 0) await this.loadedSupport();
+  }
+
   planContents(planId: string): Decoded<PlanContents> {
     const region = this.plans.plans().find((plan) => plan.id === planId);
     if (!region) return { ok: false, issues: [{ path: "plan", message: "is no longer open" }] };
@@ -33466,7 +33470,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (unchecked)
       return { ok: false, issues: [{ path: region.name, message: unchecked.message }] };
     const { models, pieces } = this.planMembers(planId);
-    const unheld = this.unheldInPlan(region.name, models);
+    const unheld = this.unheldInPlan(region.name, models, pieces);
     if (unheld) return { ok: false, issues: [unheld] };
     const vehicles = uniquePlaceables(this.vehiclesOf(this.trainsInPlan(planId)));
     const imported = this.importCredits(placeablesOf(models), "save the plan");
@@ -33783,9 +33787,14 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private unheldInPlan(planName: string, members: ReadonlyArray<PlacedModel>): Issue | null {
+  private unheldInPlan(
+    planName: string,
+    members: ReadonlyArray<PlacedModel>,
+    pieces: ReadonlyArray<number>,
+  ): Issue | null {
     const around = boxAround(members.map((model) => model.box));
     if (around === null) return null;
+    this.syncLaidTrack();
     const inside = new Set(members);
     const near = new Set(
       this.placed.models().filter((model) => !inside.has(model) && boxesTouch(model.box, around)),
@@ -33801,7 +33810,8 @@ export class Editor implements IEditor, IEditedWorld {
           "rests only on models outside the plan, so it wouldn't be held where the plan opens. Widen the plan to take in what it rests on, or move it",
       };
     }
-    if (!members.some(standsOnTable)) {
+    const laid = new Set(this.laidSupportsOf(pieces).map((support) => support.owner));
+    if (!members.some((model) => standsOnTable(model) || this.standsOnLaid(model, laid))) {
       return {
         path: planName,
         message:
@@ -33922,6 +33932,7 @@ export class Editor implements IEditor, IEditedWorld {
   async addPlan({ plan, shards, missing }: StoredPlan): Promise<PlanOpening> {
     const stored = await this.storedMembers(shards);
     if (!stored.ok) return { kind: "refused", issues: stored.issues };
+    if (stored.value.pieces.length > 0) await this.loadedSupport();
     let opening: PlanOpening = { kind: "opened" };
     const dropped = await this.whenLayoutAnswers(() => {
       opening = this.openStoredPlan(plan, shards, stored.value, missing);
