@@ -168,10 +168,15 @@ export function WelcomeCard({
           type="button"
           className="overlay-close welcome-empty"
           data-action="start-empty"
-          onClick={() => starters.dismiss()}
+          onClick={() => void starters.startEmpty()}
         >
-          Start with an empty table <kbd>{shortcutText("select-tool")}</kbd>
+          Start with an empty table {view.tableEmpty && <kbd>{shortcutText("select-tool")}</kbd>}
         </button>
+        {!view.tableEmpty && (
+          <button type="button" className="overlay-close" onClick={() => starters.dismiss()}>
+            Close <kbd>{shortcutText("select-tool")}</kbd>
+          </button>
+        )}
         <details
           className="welcome-accessibility"
           onToggle={(event) => setAccessibilityOpen(event.currentTarget.open)}
