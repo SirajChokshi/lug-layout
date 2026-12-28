@@ -11,7 +11,7 @@ export const TRACK_DRAG_FOLLOW = 0;
 export const TRACK_DRAG_STUDLESS = 1;
 export const TRACK_DRAG_JOIN = 2;
 export const TRACK_DRAG_BLOCKER = 3;
-export const TRACK_DRAG_COVERING = 4;
+export const TRACK_DRAG_COVERS = 4;
 export const TRACK_DRAG_PROJECT = 5;
 export const TRACK_DRAG_RAMP_KIT = 6;
 export const TRACK_DRAG_RAMP_BAND = 7;
@@ -494,10 +494,29 @@ export class ClearanceMirror {
     return engine.blocker(handle, beside ? joinedIn.handle() : handle, heading, w, f);
   }
 
-  covering(x: number, z: number, out: number[]): void {
+  covers(x: number, z: number): boolean {
+    if (this.outlines.length === 0) return false;
+    const floats = this.current().floatSpace(2);
+    floats[0] = x;
+    floats[1] = z;
+    return this.askCovers(floats, 1).outWord(0) === 1;
+  }
+
+  coversEach(points: Float64Array, count: number, out: Uint8Array): void {
+    if (count === 0 || this.outlines.length === 0) {
+      out.fill(0, 0, count);
+      return;
+    }
+    const floats = this.current().floatSpace(2 * count);
+    for (let k = 0; k < 2 * count; k++) floats[k] = points[k] ?? 0;
+    const engine = this.askCovers(floats, count);
+    for (let k = 0; k < count; k++) out[k] = engine.outWord(k);
+  }
+
+  private askCovers(points: Float64Array, count: number): TrackDrag {
     const handle = this.handle();
     const engine = this.current();
-    const count = engine.query(TRACK_DRAG_COVERING, handle, handle, x, z, 2);
-    for (let i = 0; i < count; i++) out.push(engine.outWord(i));
+    engine.query(TRACK_DRAG_COVERS, handle, handle, points[0] ?? 0, points[1] ?? 0, 2 * count);
+    return engine;
   }
 }

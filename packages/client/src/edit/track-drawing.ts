@@ -8861,20 +8861,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return snap;
   }
 
-  jointSnap(arrangement: TrackArrangement, joint: SnapJoint): PieceSnap {
-    if (this.ends[joint.end] === undefined)
-      throw new RangeError(`there is no open end ${joint.end}`);
-    return this.buildSnap(
-      arrangement,
-      joint.connector,
-      { ...joint, atCursor: true },
-      0,
-      0,
-      0,
-      null,
-    );
-  }
-
   endMayJoin(end: number): boolean {
     return this.endJoinable[end] === true;
   }
@@ -9096,26 +9082,23 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (!support) return 0;
     const band = this.bands.laying(yPlates, yPlates);
     if (band.pending) return 0;
-    const { studlessTops } = band.field.support;
-    const engine = this.engine();
-    const askEach = (count: number, ask: (index: number) => void) => engine.askEach(count, ask);
+    let floats = 0;
+    for (const { piece, placement: local } of arrangement.pieces) {
+      const { catalogIndex, piece: def } = this.pieceByIndex(piece);
+      const pose = composePose16(placement, local);
+      floats = support.writeAntiStuds(catalogIndex, def.partFrame, pose, floats);
+    }
+    support.askAntiStuds(floats, band.field.support.studlessTops);
     let resting = 0;
     let hanging = 0;
-    askEach(arrangement.pieces.length, (p) => {
-      const laid = arrangement.pieces[p];
-      if (!laid) return;
-      const { catalogIndex, piece: def } = this.pieceByIndex(laid.piece);
-      const bare = support.antiStudsOverBareGround(
-        catalogIndex,
-        def.partFrame,
-        composePose16(placement, laid.placement),
-        band.seats,
-        studlessTops,
-        askEach,
-      );
+    let from = 0;
+    for (const { piece } of arrangement.pieces) {
+      const to = from + support.undersideOrigins(this.pieceByIndex(piece).catalogIndex).length;
+      const bare = support.bareAntiStuds(from, to, band.seats);
       if (bare > 0) hanging++;
-      if (bare < support.undersideOrigins(catalogIndex).length / 2) resting++;
-    });
+      if (bare < (to - from) / 2) resting++;
+      from = to;
+    }
     return resting > 0 ? hanging : 0;
   }
 
