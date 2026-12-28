@@ -15,6 +15,12 @@ const NO_ITEM = -1;
 const NO_FLOATS = new Float32Array(0);
 const NO_INDICES = new Uint32Array(0);
 
+export interface PlacedInstances {
+  readonly matrices: Float32Array;
+  readonly colorIndices: Uint32Array;
+  readonly from: number;
+}
+
 export class TransparentInstanceOrder {
   readonly matrices: InstancedBufferAttribute;
   readonly colors: InstancedBufferAttribute | undefined;
@@ -71,6 +77,14 @@ export class TransparentInstanceOrder {
     this.matrices.needsUpdate = true;
     if (this.colors) this.colors.needsUpdate = true;
     this.colorIndices.needsUpdate = true;
+  }
+
+  placed(): PlacedInstances {
+    return {
+      matrices: this.sourceMatrices,
+      colorIndices: this.sourceColorIndices,
+      from: this.sourceFrom,
+    };
   }
 
   order(camera: Camera, mesh: InstancedMesh): void {

@@ -38,6 +38,14 @@ export class ChunkGroup extends Group {
     this.matrixWorldNeedsUpdate = false;
   }
 
+  drawUndrawnWhereverItIs(): void {
+    this.drawnWhereverItIs = false;
+    for (let c = 0; c < this.children.length; c++) {
+      const child = this.children[c];
+      if (child?.visible && !child.frustumCulled) this.drawnWhereverItIs = true;
+    }
+  }
+
   holdSphere(spheres: Float64Array, at: number): void {
     const x = spheres[at] ?? 0;
     const y = spheres[at + 1] ?? 0;
