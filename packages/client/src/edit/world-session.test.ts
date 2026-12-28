@@ -8854,6 +8854,37 @@ describe("saving", () => {
     }).toEqual({ listed: ["Second", "Third", "World 1"], nextOpens: "Third" });
   });
 
+  it("makes room and lists the stored worlds again when storage is full and the world list is gone", async () => {
+    const { session, origin } = await threeWorlds();
+    session.dispose();
+    await deletedDatabase(origin, WORLD_INDEX_DATABASE);
+    const put = IDBObjectStore.prototype.put;
+    const listing = vi
+      .spyOn(IDBObjectStore.prototype, "put")
+      .mockImplementation(function refusedByFullStorage(
+        this: IDBObjectStore,
+        ...args: Parameters<typeof put>
+      ) {
+        const request = put.apply(this, args);
+        if (this.name !== "worlds") return request;
+        listing.mockRestore();
+        const { transaction } = this;
+        const full = new DOMException("", "QuotaExceededError");
+        request.addEventListener("success", () => {
+          transaction.abort();
+          Object.defineProperty(transaction, "error", { value: full });
+        });
+        return request;
+      });
+
+    const next = await sessionOnIndexedDb({ origin });
+
+    expect({
+      listed: worldNames(next.session).toSorted(),
+      storageError: next.session.view().storageError,
+    }).toEqual({ listed: ["Second", "Third", "World 1"], storageError: null });
+  });
+
   it("starts with a world it can store when the search for unlisted worlds fails", async () => {
     const { session, edited } = await sessionOnIndexedDb({
       storage: (stored) =>

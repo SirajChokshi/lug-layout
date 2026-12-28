@@ -941,11 +941,16 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     if (typeof this.factory.databases !== "function") return;
     const deleted = await this.tombstonedIds().catch(() => new Set<string>());
     const listed = new Set((await this.list()).map(({ id }) => id));
+    const full: Error[] = [];
     for (const { name } of await this.factory.databases()) {
       if (!name?.startsWith(WORLD_DATABASE_PREFIX)) continue;
       const id = name.slice(WORLD_DATABASE_PREFIX.length);
-      if (!deleted.has(id) && !listed.has(id)) await this.relist(id).catch(() => null);
+      if (deleted.has(id) || listed.has(id)) continue;
+      await this.relist(id).catch((error: unknown) => {
+        if (error instanceof Error && error.name === "QuotaExceededError") full.push(error);
+      });
     }
+    if (full[0] !== undefined) throw full[0];
   }
 
   watchStored(id: string, lost: () => void): () => void {

@@ -3166,7 +3166,7 @@ export class WorldSession implements IWorldSession {
         if (file) await this.storeModelFiles([file]);
       }
       unstoredModels = [];
-      if (watched || !check.listed) await this.repository.relistStored().catch(() => undefined);
+      if (watched || !check.listed) await this.relistUnlisted();
       const summary = check.manifest
         ? await this.withRoomToStore(() => this.repository.relist(id))
         : await this.storeWholeWorld(current, id);
@@ -3215,8 +3215,12 @@ export class WorldSession implements IWorldSession {
     }
   }
 
+  private async relistUnlisted(): Promise<void> {
+    await this.withRoomToStore(() => this.repository.relistStored()).catch(() => undefined);
+  }
+
   private async relistOtherWorlds(id: string): Promise<void> {
-    await this.repository.relistStored();
+    await this.relistUnlisted();
     await this.repository.relist(id);
     await this.refreshWorlds();
   }
@@ -3443,7 +3447,7 @@ export class WorldSession implements IWorldSession {
     try {
       worlds = await this.repository.list();
       if (worlds.length === 0) {
-        await this.withRoomToStore(() => this.repository.relistStored()).catch(() => undefined);
+        await this.relistUnlisted();
         worlds = await this.repository.list();
       }
     } catch (error) {
