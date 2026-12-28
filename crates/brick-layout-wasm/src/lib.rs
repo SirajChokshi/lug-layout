@@ -19,6 +19,8 @@ mod model_connectors;
 mod model_track;
 #[cfg(feature = "track")]
 mod network;
+#[cfg(feature = "rolling")]
+mod play_obstacles;
 mod ray_seats;
 mod rest;
 #[cfg(feature = "roads")]

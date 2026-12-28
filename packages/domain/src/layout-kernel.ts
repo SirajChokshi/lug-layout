@@ -54,12 +54,25 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 162;
+export const LAYOUT_PROTOCOL = 163;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const COVER_LOAD_SEAMS = 10;
 export const COVER_SEAMS = 11;
 const BOUNDS_GROW_FLOATS = 8;
+const OBSTACLE_SEGMENT_FLOATS = 5;
+const OBSTACLE_END_FLOATS = 2;
+const OBSTACLE_CHUNK_BOXES = 8192;
+
+export interface PlayObstacleQuery {
+  readonly track: Float64Array;
+  readonly ends: number;
+  readonly boxes: Float64Array;
+  readonly reach: number;
+  readonly pastEnds: number;
+  readonly expand: number;
+  readonly keep: boolean;
+}
 
 export interface BoundsGrowth {
   readonly lowStepsX: number;
@@ -5240,6 +5253,50 @@ export class LayoutKernel {
     const handle = this.exports.brr_layout_routes_new(edges, successors, trains);
     if (handle < 0) throw this.failure(handle);
     return handle;
+  }
+
+  private obstacleTrack: Float64Array | null = null;
+  private obstacleEnds = 0;
+
+  playObstacles(query: PlayObstacleQuery): Float64Array {
+    const { track, ends, boxes, reach, pastEnds, expand, keep } = query;
+    const held = this.obstacleTrack;
+    this.obstacleTrack = null;
+    if (
+      held === null ||
+      this.obstacleEnds !== ends ||
+      held.length !== track.length ||
+      held.some((value, i) => value !== track[i])
+    ) {
+      this.floatsView(track.length).set(track);
+      const segments = (track.length - ends * OBSTACLE_END_FLOATS) / OBSTACLE_SEGMENT_FLOATS;
+      const status = this.exports.brr_layout_obstacles_index(segments, ends);
+      if (status < 0) throw this.failure(status);
+    }
+    const count = boxes.length / SOLID_BOX_FLOATS;
+    const selected = new Float64Array(count);
+    let from = 0;
+    do {
+      const to = Math.min(count, from + OBSTACLE_CHUNK_BOXES);
+      const chunk = boxes.subarray(from * SOLID_BOX_FLOATS, to * SOLID_BOX_FLOATS);
+      this.floatsView(chunk.length).set(chunk);
+      const status = this.exports.brr_layout_obstacles_select(
+        to - from,
+        reach,
+        pastEnds,
+        expand,
+        keep || to < count ? 1 : 0,
+      );
+      if (status < 0) throw this.failure(status);
+      const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+      selected.set(this.memoryWords().subarray(at, at + to - from), from);
+      from = to;
+    } while (from < count);
+    if (keep) {
+      this.obstacleTrack = track;
+      this.obstacleEnds = ends;
+    }
+    return selected;
   }
 
   routesDrop(handle: number): void {
