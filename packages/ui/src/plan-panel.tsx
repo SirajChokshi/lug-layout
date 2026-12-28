@@ -1071,8 +1071,15 @@ function TableLibrary({
   const region = plans.plans().find((plan) => plan.id === planId);
   const addNext = (typeId: number, turn?: TableTurn): void => {
     setProblem(region ? null : PLACE_NEEDS_PLAN);
-    const added = region ? plans.addNextTable(region.id, typeId, turn) : null;
-    setFullFootprint(region && added === null ? region.footprint : null);
+    if (!region) {
+      setFullFootprint(null);
+      return;
+    }
+    editor.editTables(region.id, (followed) => {
+      const added = plans.addNextTable(followed.id, typeId, turn);
+      const now = plans.plans().find(({ id }) => id === followed.id);
+      setFullFootprint(added === null ? (now?.footprint ?? null) : null);
+    });
   };
   const full = region !== undefined && region.footprint === fullFootprint;
   const told = problem ?? (full ? ADD_TABLE_FLOOR_FULL : null);
