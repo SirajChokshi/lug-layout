@@ -5117,7 +5117,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
           partner: graph.endPartner[end] ?? NO_END,
         });
       }
-      const routes = this.pieceByIndex(combined.piece(p)).piece.routes;
+      const routes = this.pieces[combined.piece(p)]?.routes ?? NO_STROKE_ROUTES;
       pieces.push({ liftable: p < laid, routes, ends });
     }
     const offered = this.smartParts();
@@ -8923,17 +8923,20 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const { kit } = systemKit;
     const moves = [kit.straight, kit.left, kit.right];
     const defs = [...new Set([pair[0].piece, pair[1].piece, ...moves.map((move) => move.piece)])];
+    const ends = defs.map((def) => def.connectors);
     const laid: Array<Parameters<TrackEngine["trackOuterLoop"]>[0]["laid"][number]> = [];
     const layout = this.combined;
     for (let p = 0; p < layout.count; p++) {
-      const part = this.pieceByIndex(layout.piece(p));
-      if (!systemKit.members.has(part.piece.system)) continue;
+      const catalogIndex = layout.piece(p);
+      const piece = this.pieces[catalogIndex];
+      if (!piece || !systemKit.members.has(piece.system)) continue;
       const frame = layout.frame(p);
-      let index = defs.indexOf(part.def);
-      if (index < 0) {
-        defs.push(part.def);
-        index = defs.length - 1;
-      }
+      const connectors =
+        this.byCatalogIndex.get(catalogIndex)?.def.connectors ??
+        this.pieceSpecs[catalogIndex]?.connectors ??
+        NO_POSES;
+      let index = ends.indexOf(connectors);
+      if (index < 0) index = ends.push(connectors) - 1;
       laid.push({
         piece: index,
         placement: layout.pose(p),
@@ -8944,7 +8947,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }
     if (laid.length === 0) return NO_OUTER_LOOPS;
     const found = this.engine().trackOuterLoop({
-      pieces: defs.map((def) => def.connectors),
+      pieces: ends,
       turnout: { ...pair[0], piece: defs.indexOf(pair[0].piece) },
       mirror: { ...pair[1], piece: defs.indexOf(pair[1].piece) },
       moves: moves.map(({ piece, from, to }) => ({ piece: defs.indexOf(piece), from, to })),
@@ -8952,7 +8955,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       plates: this.heightPlates,
     });
     return found.map((candidate) => {
-      if (!candidate) return refusedOuter(OUTER_LOOP_WONT_CLOSE);
+      if (!candidate || candidate.pieces.some(({ piece }) => piece >= defs.length)) {
+        return refusedOuter(OUTER_LOOP_WONT_CLOSE);
+      }
       const placed = candidate.pieces.flatMap(({ piece, placement }) => {
         const def = defs[piece];
         return def
