@@ -71068,7 +71068,7 @@ it("warns while a moved selection of a user's own run-frame model would cross a 
 }, 240_000);
 
 it("judges a user's own run-frame track by its outlines: a turned R40 run across a seam is track across it, a copy clear of it has no row, and a seam move never takes an on-table piece of a turned spur off the tables", async () => {
-  const { editor, backend, container } = await startEditorImportingInThread();
+  const { editor, backend, container, frame } = await startEditorImportingInThread();
   const plans = container.get(PLAN_SERVICE);
   const place = settledPlacer(editor, backend);
   const file = async (name: string) =>
@@ -71130,9 +71130,13 @@ it("judges a user's own run-frame track by its outlines: a turned R40 run across
     (placementFeedback(editor.snapshot())?.lines ?? [])
       .filter(({ kind }) => kind === "plan")
       .map(({ text }) => text);
-  await vi.waitFor(async () => expect((await heldChips()).join(" ")).toMatch(/table seam/), {
-    timeout: 60_000,
-  });
+  await vi.waitFor(
+    async () => {
+      await frame();
+      expect((await heldChips()).join(" ")).toMatch(/table seam/);
+    },
+    { timeout: 60_000 },
+  );
   const held = await heldChips();
   editor.chooseItem(null);
 
