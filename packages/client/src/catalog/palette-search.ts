@@ -654,7 +654,7 @@ export class PaletteSearch implements IPaletteSearch {
       colors: offeredColors(
         index.colorChoices(
           searching || browsingSets
-            ? ranked.flatMap(rankedColors)
+            ? [...ranked, ...closest].flatMap(rankedColors)
             : rows.map(({ row }) => row.items.map((item) => item.color)),
         ),
         color,
