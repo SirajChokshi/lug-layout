@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as v from "valibot";
 import { describe, expect, it } from "vitest";
@@ -134,9 +134,30 @@ describe("bundle inputs", () => {
         required.add(file);
       }
     }
-    const includedFiles = new Set<string>();
+    const testOnlyFiles = new Set<string>();
     for (const file of required) {
       if (!file.endsWith(".rs")) continue;
+      const source = readFileSync(join(repoRoot, file), "utf8");
+      const name = basename(file);
+      const moduleDirectory =
+        name === "lib.rs" || name === "main.rs" || name === "mod.rs"
+          ? dirname(file)
+          : file.slice(0, -".rs".length);
+      for (const match of source.matchAll(
+        /^#\[cfg\(test\)\]\s*(?:#\[path\s*=\s*"([^"]+)"\]\s*)?(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;/gm,
+      )) {
+        const [, explicitPath, moduleName] = match;
+        if (explicitPath !== undefined) {
+          testOnlyFiles.add(repoPath(join(repoRoot, dirname(file), explicitPath)));
+        } else if (moduleName !== undefined) {
+          testOnlyFiles.add(`${moduleDirectory}/${moduleName}.rs`);
+          testOnlyFiles.add(`${moduleDirectory}/${moduleName}/mod.rs`);
+        }
+      }
+    }
+    const includedFiles = new Set<string>();
+    for (const file of required) {
+      if (!file.endsWith(".rs") || testOnlyFiles.has(file)) continue;
       const source = readFileSync(join(repoRoot, file), "utf8").replace(
         /^#!\[doc = include_str!\("\.\.\/README\.md"\)\]/m,
         "",
