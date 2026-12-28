@@ -85,6 +85,7 @@ import {
 import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import { Container } from "inversify";
 import { REASON } from "../outcomes/outcome-codes.ts";
+import { planSubject } from "../outcomes/reason-subjects.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectWhenNotified } from "../notified.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
@@ -4802,7 +4803,7 @@ class PlanOpeningWorld extends BaseplateWorld {
 
   override async addPlan(): Promise<PlanOpening> {
     this.importOpensWhenPlaced = this.importOpens();
-    return { kind: "opened" };
+    return { kind: "opened", plan: planSubject("plan-0", "Show floor"), over: [] };
   }
 }
 
@@ -8922,7 +8923,7 @@ class DownloadingYard extends ModelYard {
 
   override async addPlan(): Promise<PlanOpening> {
     await this.downloading;
-    return { kind: "opened" };
+    return { kind: "opened", plan: planSubject("plan-0", "Show floor"), over: [] };
   }
 
   override async holdKit(

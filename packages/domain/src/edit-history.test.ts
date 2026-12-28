@@ -407,7 +407,23 @@ describe("EditHistory", () => {
     const world = new World();
     const history = new EditHistory(world);
     const empty = { regions: [], activePlanId: null, tableTypes: [] };
-    const opened = { regions: [], activePlanId: "plan-1", tableTypes: [] };
+    const hall = {
+      id: "plan-1",
+      name: "Hall",
+      originChunkX: 0,
+      originChunkZ: 0,
+      footprint: {
+        roomWidthMm: 4000,
+        roomDepthMm: 3000,
+        rooms: [],
+        tables: [],
+        obstacles: [],
+        aisles: [],
+      },
+      maxOverhangMm: 0,
+      maxReachMm: 750,
+    };
+    const opened = { regions: [hall], activePlanId: "plan-1", tableTypes: [] };
     const change = { before: empty, after: opened };
     const created = GroupTable.empty.created([], () => "Station kit");
     if (!created.ok) throw new Error("the group wasn't created");
@@ -439,7 +455,12 @@ describe("EditHistory", () => {
     const noRetags = { placements: [], pieces: [] };
     expect(done.plan).toBe(change);
     expect(done.groups).toEqual({ ...grouping, ...noRetags });
-    expect(history.nextUndo()).toEqual({ kind: "open-plan", placements: 2, pieces: 1 });
+    expect(history.nextUndo()).toEqual({
+      kind: "open-plan",
+      plan: "Hall",
+      placements: 2,
+      pieces: 1,
+    });
 
     const undone = history.undo();
     expect(undone).toMatchObject({
