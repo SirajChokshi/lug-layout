@@ -128,7 +128,10 @@ async function sidingWaitingBesideTrack(action: PutDown, anotherComesWhileHeld =
       editor.pasteClipboard();
     } else {
       const shards = worldShards([{ ref: item, color: 0, x: 0, z: 0, yPlates: 0, rot: 0 }], []);
-      await finished(wires, editor.holdKit("My siding", { shards, builders: [] }));
+      await finished(
+        wires,
+        editor.holdKit("My siding", { shards, builders: [] }, editor.claimHand()),
+      );
     }
     await at(AWAY_LDU, FAR_LDU);
     await at(0, 0);
@@ -392,3 +395,95 @@ it.each([
   },
   240_000,
 );
+
+const EARLIER_PICKS = {
+  "a library model": async ({ editor, wires }: Waiting) => {
+    const picked = editor.pickLibraryModel({
+      name: "my-brick.ldr",
+      bytes: new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+    });
+    const claim = editor.claimHand();
+    expect((await finished(wires, picked)).kind).toBe("added");
+    return claim;
+  },
+  "track and a turn": async ({ editor }: Waiting) => {
+    editor.chooseItem(trackToolId("ldraw:74746"));
+    editor.rotate(0, 1);
+    expect(editor.inputWaiting()).toBe(true);
+    return editor.claimHand();
+  },
+};
+
+it.each(Object.entries(EARLIER_PICKS))(
+  "holds a kit asked for after %s while a pasted group still waits",
+  async (_name, pickThenClaim) => {
+    const waiting = await sidingWaitingBesideTrack("paste");
+    const { editor, wires, gate } = waiting;
+    const item = editor.snapshot().modelImport?.item ?? "";
+    const shards = worldShards([{ ref: item, color: 0, x: 0, z: 0, yPlates: 0, rot: 0 }], []);
+    const claim = await pickThenClaim(waiting);
+    const issues = await finished(wires, editor.holdKit("Kit", { shards, builders: [] }, claim));
+    gate.open();
+    await until(wires, () => editor.snapshot().gesture?.kind === "paste");
+    await settle(wires);
+    const { activeItem, gesture } = editor.snapshot();
+
+    expect({ issues, activeItem, carried: gesture?.kind ?? null }).toEqual({
+      issues: [],
+      activeItem: null,
+      carried: "paste",
+    });
+  },
+  120_000,
+);
+
+it("holds kits asked for while a pasted group waits in turn, before what the builder does after them", async () => {
+  const { editor, wires, gate, undoDepth } = await sidingWaitingBesideTrack("paste");
+  const item = editor.snapshot().modelImport?.item ?? "";
+  const shards = worldShards([{ ref: item, color: 0, x: 0, z: 0, yPlates: 0, rot: 0 }], []);
+  const hold = (name: string) =>
+    finished(wires, editor.holdKit(name, { shards, builders: [] }, editor.claimHand()));
+  const issues = [...(await hold("First")), ...(await hold("Second"))];
+  editor.chooseItem(null);
+  gate.open();
+  await until(wires, () => editor.snapshot().history.undoDepth > undoDepth);
+  await settle(wires);
+  const { activeItem, gesture } = editor.snapshot();
+
+  expect({ issues, activeItem, carried: gesture?.kind ?? null }).toEqual({
+    issues: [],
+    activeItem: null,
+    carried: null,
+  });
+}, 60_000);
+
+it("keeps the cue of a failed import, and of a newer pick, when a handoff waits behind a pasted group", async () => {
+  const cues: unknown[] = [];
+  for (const failed of [true, false]) {
+    const { editor, wires, gate, undoDepth } = await sidingWaitingBesideTrack("paste");
+    if (failed) {
+      await finished(
+        wires,
+        editor.importModelFile({ name: "my-broken.ldr", bytes: new TextEncoder().encode("none") }),
+      );
+    } else {
+      await finished(
+        wires,
+        editor.pickLibraryModel({
+          name: "my-brick.ldr",
+          bytes: new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+        }),
+      );
+      editor.loadingPick("Newer");
+    }
+    gate.open();
+    await until(wires, () => editor.snapshot().history.undoDepth > undoDepth);
+    await settle(wires);
+    cues.push(editor.snapshot().pickCue);
+  }
+
+  expect(cues).toEqual([
+    { name: "my-broken", failed: true },
+    { name: "Newer", failed: false },
+  ]);
+}, 60_000);

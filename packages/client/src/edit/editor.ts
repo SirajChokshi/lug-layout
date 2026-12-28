@@ -1016,6 +1016,7 @@ import type {
   WorldSessionView,
 } from "./world-session.ts";
 import {
+  FILE_ACTIONS,
   IMPORT_LABEL_DIGITS,
   modelImportFailureSentence,
   readOnlyReason,
@@ -3884,6 +3885,7 @@ const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates
 const PASTE_REFUSED = "Can't paste here.";
 const TRAINS_NOT_COPIED = "a train is copied only with all the track it stands on";
 const KIT_REFUSED = "Can't place the kit here.";
+const NOT_HELD_AFTER_ALL = "it isn't held, because you picked something else up while it opened";
 const HOLDS_NOTHING = "holds no parts or track";
 const KIT_SELECTION_REFUSED = "holds no parts or track to save as a kit";
 const KIT_WORLD_CHANGED = "another world was opened, so the kit wasn't saved";
@@ -13472,8 +13474,9 @@ export class Editor implements IEditor, IEditedWorld {
       const fromKeyboard = this.heldFromKeyboard ?? this.keyboardPicks();
       const next = (): void => {
         if (id === null && restoring) this.settleEdit(() => this.chooseItemNow(null, true));
-        else if (id === null && !handed) this.chooseItem(null);
-        else this.chooseItemFrom(id, fromKeyboard, toggles, handed);
+        else if (handed) this.chooseItemFrom(id, fromKeyboard, false, true);
+        else if (id === null) this.chooseItem(null);
+        else this.chooseItemFrom(id, fromKeyboard, toggles);
       };
       this.followingCutoffs.set(next, this.clickCutoff());
       if (id === null || id !== this.state.activeItem) this.toolChanges.add(next);
@@ -13515,7 +13518,8 @@ export class Editor implements IEditor, IEditedWorld {
     toggles = false,
     handed = false,
   ): void {
-    this.forgetPick();
+    if (!handed) this.forgetPick();
+    const outerKeyboard = this.heldFromKeyboard;
     this.heldFromKeyboard = fromKeyboard;
     try {
       const run = (): void => {
@@ -13530,7 +13534,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (id !== null) this.pendingPicks.add(run);
       this.settleEdit(run);
     } finally {
-      this.heldFromKeyboard = null;
+      this.heldFromKeyboard = outerKeyboard;
     }
   }
 
@@ -13556,7 +13560,7 @@ export class Editor implements IEditor, IEditedWorld {
       return pick();
     } finally {
       this.borrowing = false;
-      this.actedFor(claim, outer);
+      this.actedFor(outer);
     }
   }
 
@@ -13607,80 +13611,80 @@ export class Editor implements IEditor, IEditedWorld {
 
   private handNow(): Hand {
     const { mode, activeItem } = this.state;
-    return { mode, activeItem, gesturing: this.gesture !== null };
+    return {
+      mode,
+      activeItem: activeItem === null ? null : this.tippedModelSource(activeItem),
+      gesturing: this.gesture !== null,
+    };
   }
 
   private handChanged(): boolean {
     const seen = this.handSeen;
+    const { mode, activeItem } = this.state;
     return (
-      seen.mode !== this.state.mode ||
-      seen.activeItem !== this.state.activeItem ||
-      seen.gesturing !== (this.gesture !== null)
+      seen.mode !== mode ||
+      seen.gesturing !== (this.gesture !== null) ||
+      seen.activeItem !== (activeItem === null ? null : this.tippedModelSource(activeItem))
     );
   }
 
   private countBuilderClaim(): void {
     if (!this.handChanged()) return;
     this.handSeen = this.handNow();
-    this.handClaims += 1;
-    this.handOwner = this.handClaims;
+    this.handOwner = Math.max(this.handOwner, this.pressedClaim());
   }
 
   private pressedClaim(): number {
     return this.actingClaim ?? ++this.handClaims;
   }
 
-  private creditHand(claim: number): void {
-    if (!this.handChanged()) return;
-    this.handSeen = this.handNow();
-    this.handOwner = Math.max(this.handOwner, claim);
-  }
-
   private actFor(claim: number): number | null {
+    this.countBuilderClaim();
     const outer = this.actingClaim;
-    if (outer === null) this.countBuilderClaim();
-    else this.creditHand(outer);
     this.actingClaim = claim;
     return outer;
   }
 
-  private actedFor(claim: number, outer: number | null): void {
+  private actedFor(outer: number | null): void {
+    this.countBuilderClaim();
     this.actingClaim = outer;
-    this.creditHand(claim);
   }
 
-  private claimHand(): number {
+  claimHand(): number {
     if (this.borrowing && this.borrowed !== null) return this.borrowed.claim;
     this.countBuilderClaim();
-    this.handClaims += 1;
-    return this.handClaims;
+    return ++this.handClaims;
+  }
+
+  private borrowedOver(claim: number): BorrowedHand | null {
+    const borrowed = this.borrowed;
+    return borrowed !== null &&
+      claim >= borrowed.owner &&
+      claim < borrowed.claim &&
+      this.handOwner <= borrowed.claim
+      ? borrowed
+      : null;
   }
 
   private handOver(asked: number, id: string | null, fromKeyboard: boolean): void {
     this.countBuilderClaim();
-    const borrowed = this.borrowed;
-    const before =
-      borrowed !== null &&
-      asked >= borrowed.owner &&
-      asked < borrowed.claim &&
-      this.handOwner <= borrowed.claim;
-    if (before) {
+    const borrowed = this.borrowedOver(asked);
+    if (borrowed !== null) {
       borrowed.owner = asked;
       if (borrowed.open) {
         borrowed.arrived = { id };
         return;
       }
     }
-    const claim = before ? borrowed.claim : asked;
+    const claim = borrowed?.claim ?? asked;
     if (this.handOwner > claim) return;
+    this.forgetPick();
     const outer = this.actFor(claim);
     try {
       this.chooseItemFrom(id, fromKeyboard, false, true);
     } finally {
-      this.actedFor(claim, outer);
+      this.actedFor(outer);
     }
-    this.handSeen = this.handNow();
-    this.handOwner = claim;
   }
 
   private holdItem(id: string | null, automaticVariant = false): void {
@@ -15791,7 +15795,7 @@ export class Editor implements IEditor, IEditedWorld {
       ) {
         this.deferredHover = true;
       }
-      this.actedFor(input.handClaim, outerClaim);
+      this.actedFor(outerClaim);
     }
   }
 
@@ -16122,6 +16126,10 @@ export class Editor implements IEditor, IEditedWorld {
       }
     };
     if (holdsTurn) this.toolChanges.add(later);
+    if (this.waitingMemberHolds.has(run)) {
+      this.waitingMemberHolds.add(later);
+      this.waitingMemberHolds.add(next);
+    }
     this.runBehindClick(input, later);
   }
 
@@ -19720,7 +19728,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly heldForClick = new WeakMap<() => void, () => void>();
 
   private waitBehindClick(run: () => void): void {
-    const claim = this.actionInputs.get(run)?.handClaim ?? this.pressedClaim();
+    const claim =
+      this.followingClaims.get(run) ?? this.actionInputs.get(run)?.handClaim ?? this.pressedClaim();
     this.followingClaims.set(run, claim);
     if (!this.waitsBehindEdits()) {
       this.afterQueuedClick.push(run);
@@ -19831,7 +19840,7 @@ export class Editor implements IEditor, IEditedWorld {
             this.forwardActionChanges(bare, bare, this.saveActionInput(), false);
           }
           this.deferredCutoff = previousCutoff;
-          this.actedFor(claim, outerClaim);
+          this.actedFor(outerClaim);
         }
       } catch (error) {
         if (!isLayoutPending(error)) raiseLater(error);
@@ -30414,22 +30423,38 @@ export class Editor implements IEditor, IEditedWorld {
   async holdKit(
     name: string,
     { shards, builders }: CarriedShards,
+    claim: number,
     onHeld?: () => void,
   ): Promise<ReadonlyArray<Issue>> {
     await this.carriedStudsChecked(shards, []);
     const stored = await this.storedMembers(shards, true);
-    return stored.ok ? this.heldWhenAnswered(name, stored.value, builders, onHeld) : stored.issues;
+    if (!stored.ok) return stored.issues;
+    let issues: ReadonlyArray<Issue> = [];
+    const dropped = await this.whenLayoutAnswers(() => {
+      issues = this.holdStored(
+        name,
+        stored.value,
+        builders,
+        claim,
+        FILE_ACTIONS["placing the kit"],
+        HOLDS_NOTHING,
+        onHeld,
+      );
+    });
+    return dropped === null ? issues : [{ path: name, message: dropped }];
   }
 
   private readonly waitingMemberHolds = new WeakSet<() => void>();
 
   memberHoldWaits(): boolean {
-    return this.waitingBehindClick().some((run) => this.waitingMemberHolds.has(run));
+    const waits = (run: () => void): boolean => this.waitingMemberHolds.has(run);
+    return this.waitingBehindClick().some(waits) || this.queuedEdits.some(waits);
   }
 
   async holdMemberFile(
     name: string,
     { shards, builders, innerGroups, trains }: CarriedMemberFile,
+    claim: number,
     placement: "hold" | "saved" = "hold",
     onHeld?: () => void,
   ): Promise<HeldMemberFile> {
@@ -30456,7 +30481,7 @@ export class Editor implements IEditor, IEditedWorld {
           issues = [{ path: name, message: "can't be added because another world is now open" }];
           return;
         }
-        if (placement === "saved" && !holding && this.clickQueued()) {
+        if (placement === "saved" && !holding && this.handWaits()) {
           issues = [
             { path: name, message: "can't be placed until the previous placement finishes" },
           ];
@@ -30467,6 +30492,8 @@ export class Editor implements IEditor, IEditedWorld {
             name,
             innerGroups === undefined ? value : { ...value, innerGroups },
             builders,
+            claim,
+            FILE_ACTIONS["adding to this world"],
             holdsNothingText([unloaded, unloadedTrack]),
             onHeld,
             this.waitingMemberHolds,
@@ -30799,23 +30826,16 @@ export class Editor implements IEditor, IEditedWorld {
     await Promise.all([...refs].map((ref) => this.studsLanding.get(ref)));
   }
 
-  private async heldWhenAnswered(
-    name: string,
-    stored: Omit<Copied, "pivot" | "trains" | "groups">,
-    builders: ReadonlyArray<ContributorRecordV2>,
-    onHeld: (() => void) | undefined,
-  ): Promise<ReadonlyArray<Issue>> {
-    let issues: ReadonlyArray<Issue> = [];
-    const dropped = await this.whenLayoutAnswers(() => {
-      issues = this.holdStored(name, stored, builders, HOLDS_NOTHING, onHeld);
-    });
-    return dropped === null ? issues : [{ path: name, message: dropped }];
+  private handWaits(): boolean {
+    return this.clickQueued() || this.waitingBehindClick().length > 0;
   }
 
   private holdStored(
     name: string,
     stored: Omit<Copied, "pivot" | "trains" | "groups">,
     builders: ReadonlyArray<ContributorRecordV2>,
+    claim: number,
+    action: OutcomeAction,
     holdsNothing = HOLDS_NOTHING,
     onHeld?: () => void,
     waiting?: WeakSet<() => void>,
@@ -30824,23 +30844,53 @@ export class Editor implements IEditor, IEditedWorld {
     if (models.length + pieces.length === 0) {
       return [{ path: name, message: holdsNothing }];
     }
-    if (this.clickQueued()) {
-      const later = (): void => {
-        this.holdStored(name, stored, builders, holdsNothing, onHeld, waiting);
+    if (this.handWaits()) {
+      const hold = (): void => {
+        if (this.clickQueued()) {
+          this.queueBehindClick(hold);
+          return;
+        }
+        for (const { path, message } of this.holdStoredNow(name, stored, builders, claim, onHeld)) {
+          reportRefused(this.outcomes, action, explained(`${path}: ${message}`), "document");
+        }
       };
-      waiting?.add(later);
-      this.toolBehindClick(later);
+      waiting?.add(hold);
+      this.queueBehindClick(hold);
       return [];
     }
+    return this.holdStoredNow(name, stored, builders, claim, onHeld);
+  }
+
+  private holdStoredNow(
+    name: string,
+    stored: Omit<Copied, "pivot" | "trains" | "groups">,
+    builders: ReadonlyArray<ContributorRecordV2>,
+    claim: number,
+    onHeld: (() => void) | undefined,
+  ): ReadonlyArray<Issue> {
+    const { models, pieces } = stored;
     const targets = {
       modelPoses: models.map(({ pose }) => pose),
       piecePoses: pieces.map(({ pose }) => pose),
     };
     const pivot = latticeCentre(unionBox(this.placedBoxes(pieces, targets)));
-    this.holdItem(null);
-    const before = this.gesture;
-    this.holdCopied({ ...stored, pivot, trains: NO_COPIED_TRAINS, groups: null, builders }, name);
-    if (this.gesture !== before) onHeld?.();
+    this.countBuilderClaim();
+    const { mode, activeItem, gesturing } = this.handSeen;
+    const empty = mode === EMPTY_HAND.mode && activeItem === null && !gesturing;
+    const borrowed = this.borrowedOver(claim);
+    if (this.handOwner > claim && !empty && borrowed?.open !== false)
+      return [{ path: name, message: NOT_HELD_AFTER_ALL }];
+    if (borrowed !== null) borrowed.owner = claim;
+    const outer = this.actFor(claim);
+    try {
+      this.holdItem(null);
+      const before = this.gesture;
+      this.holdCopied({ ...stored, pivot, trains: NO_COPIED_TRAINS, groups: null, builders }, name);
+      this.handOwner = Math.max(this.handOwner, claim);
+      if (this.gesture !== before) onHeld?.();
+    } finally {
+      this.actedFor(outer);
+    }
     return [];
   }
 
@@ -31154,6 +31204,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.selectDragMoves.delete(last);
     }
     if (moving) this.selectDragMoves.set(execute, drag);
+    this.followingClaims.set(execute, input.handClaim);
     if (queue === this.afterQueuedClick) {
       this.waitBehindClick(execute);
       return;

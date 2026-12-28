@@ -749,10 +749,17 @@ export interface IEditedWorld extends IPlanSheetSource {
   kitSelectionContents(): Promise<Decoded<KitContents>>;
   cancelKitReads?(): void;
   memberHoldWaits?(): boolean;
-  holdKit(name: string, carried: CarriedShards, onHeld?: () => void): Promise<ReadonlyArray<Issue>>;
+  claimHand(): number;
+  holdKit(
+    name: string,
+    carried: CarriedShards,
+    claim: number,
+    onHeld?: () => void,
+  ): Promise<ReadonlyArray<Issue>>;
   holdMemberFile(
     name: string,
     carried: CarriedMemberFile,
+    claim: number,
     placement?: "hold" | "saved",
     onHeld?: () => void,
   ): Promise<HeldMemberFile>;
@@ -997,7 +1004,7 @@ export function modelImportFailureSentence(file: string, error: unknown): string
   return `Couldn't import ${file}: ${errorText(error)}.${retryText(error)}`;
 }
 
-const FILE_ACTIONS = {
+export const FILE_ACTIONS = {
   reopen: { name: "Reopen the world", done: "Reopened" },
   "new world": { name: "New world", done: "Opened new world" },
   open: { name: "Open the world", done: "Opened" },
@@ -6212,6 +6219,7 @@ export class WorldSession implements IWorldSession {
   }
 
   private addMemberFile({ name, bytes }: ModelFileInput): Promise<boolean> {
+    const claim = this.editedWorld().claimHand();
     return this.fileAction(
       "adding to this world",
       this.whileReading(name, async () => {
@@ -6227,6 +6235,7 @@ export class WorldSession implements IWorldSession {
             const { issues, ...left } = await this.editedWorld().holdMemberFile(
               member.name,
               member,
+              claim,
               "hold",
               notice.held,
             );
@@ -6284,6 +6293,7 @@ export class WorldSession implements IWorldSession {
           initialCheck,
           check: preview.check,
           apply: async (choice) => {
+            const claim = this.editedWorld().claimHand();
             const selected = new Set(choice.selected.filter((id) => available.has(id)));
             if (selected.size === 0) return "Choose at least one model or track piece.";
             const shards = selectedMemberShards(member.shards, selected, member.innerGroups);
@@ -6319,6 +6329,7 @@ export class WorldSession implements IWorldSession {
                     const { issues, ...left } = await this.editedWorld().holdMemberFile(
                       member.name,
                       { ...member, shards },
+                      claim,
                       choice.placement,
                       notice.held,
                     );
@@ -6578,6 +6589,7 @@ export class WorldSession implements IWorldSession {
 
   async placeKit(id: string): Promise<boolean> {
     if (this.fileOnItsWay()) return this.refusedWhileReading("placing the kit");
+    const claim = this.editedWorld().claimHand();
     return this.fileAction(
       "placing the kit",
       async () => {
@@ -6605,7 +6617,7 @@ export class WorldSession implements IWorldSession {
           this.reportHeldWithout(kit.name, leftBehind, "placing the kit", SUBJECT.kit);
         };
         await this.placeCarried(manifest.bundleVersion, shards, models, "the kit is held", () =>
-          this.editedWorld().holdKit(kit.name, carriedShards(manifest, shards), onHeld),
+          this.editedWorld().holdKit(kit.name, carriedShards(manifest, shards), claim, onHeld),
         );
       },
       true,

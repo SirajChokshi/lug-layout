@@ -388,7 +388,9 @@ async function heldBehindQueuedUndo() {
   if (!stored.ok) throw new Error("the world couldn't be read");
   const { shards } = stored.value;
   expect(shards.length).toBeGreaterThan(0);
-  const holding = observed(world.editor.holdKit("Yard", { shards, builders: [] }));
+  const holding = observed(
+    world.editor.holdKit("Yard", { shards, builders: [] }, world.editor.claimHand()),
+  );
   await turns();
   expect(holding.done).toBe(false);
   return { ...world, holding };
@@ -409,7 +411,11 @@ it(
     ];
     expect(await world.holding.result).toEqual(refused);
     expect(
-      await world.editor.holdKit("Yard", { shards: stored.value.shards, builders: [] }),
+      await world.editor.holdKit(
+        "Yard",
+        { shards: stored.value.shards, builders: [] },
+        world.editor.claimHand(),
+      ),
     ).toEqual(refused);
   },
   TIMEOUT_MS,
