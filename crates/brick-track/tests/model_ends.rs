@@ -196,7 +196,7 @@ impl Scene {
         self.laid[k].group = self.groups.len();
         let chains = self.connected(catalog);
         let chain = chains.iter().find(|chain| chain.contains(&beside)).unwrap();
-        let seated = chain.iter().any(|&j| on_studs(&self.laid[j].pose));
+        let seated = chain.iter().any(|&j| seated(catalog, &self.laid[j]));
         if seated && self.groups[group].ground == Ground::Studs {
             self.groups.push(Group {
                 ground: Ground::Nudged,
@@ -300,6 +300,10 @@ fn in_search_box(pose: &Pose16) -> bool {
     offset.iter().all(|c| c.abs() <= SEARCH_BOX)
 }
 
+fn seated(catalog: &[CatalogPiece], laid: &Laid) -> bool {
+    on_studs(&laid.pose) || ends(catalog, laid).iter().any(on_studs)
+}
+
 fn on_studs(pose: &Pose16) -> bool {
     let [_, a, b, c, _, d, e, f] = pose.position;
     pose.heading % 4 == 0 && [a, b, c, d, e, f] == [0; 6]
@@ -377,7 +381,7 @@ fn check(
                 .any(|end| scene.joined(catalog, k, end).len() > 1)
         });
         let known: Vec<_> = chain.iter().filter(|&&k| placed[k].is_some()).collect();
-        let seated = chain.iter().any(|&k| on_studs(&scene.laid[k].pose));
+        let seated = chain.iter().any(|&k| seated(catalog, &scene.laid[k]));
         let in_full = group.decimals.is_none_or(|places| places >= 6);
         let boxed = |k: &&usize| in_search_box(&scene.laid[**k].pose);
         let off_studs = group.ground == Ground::Studs && in_full && !seated && !crowded;
@@ -414,7 +418,7 @@ fn check(
                     assert_eq!(piece.placement, laid.pose, "scene {seed}");
                     assert_eq!(piece.catalog as usize, laid.piece, "scene {seed}");
                     assert_eq!(piece.y_plates, laid.plates, "scene {seed}");
-                    counts.by_neighbours += usize::from(!on_studs(&laid.pose));
+                    counts.by_neighbours += usize::from(!self::seated(catalog, laid));
                     counts.crowded += usize::from(crowded);
                 }
                 counts.loops += usize::from(chain.len() == 16);
@@ -589,12 +593,14 @@ fn line(catalog: &[CatalogPiece], heading: i64, turns: &str, decimals: i32) -> S
 }
 
 #[test]
-fn a_chance_match_of_one_piece_neither_breaks_nor_moves_its_run() {
+fn a_run_keeps_its_track_from_either_end_and_past_chance_matches() {
     let catalog = catalog();
     for (heading, turns, decimals) in [
         (0, "LLRSR", 4),
-        (0, "BLS", 6),
+        (1, "BLS", 6),
         (0, "RBRLBSRLSSSRSBBBSSBBRBBB", 12),
+        (0, "B", 3),
+        (0, "BSSLLSSLSSSSLBBLBLLLLBLLSLLBLBLBL", 6),
     ] {
         let scene = line(&catalog, heading, turns, decimals);
         let found = model_track_ends(&catalog, &scene.parts(&catalog));
