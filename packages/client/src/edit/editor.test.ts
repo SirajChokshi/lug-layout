@@ -38927,7 +38927,7 @@ it.each([
     editor.undo(0);
     editor.chooseItem(null);
     await chosen(editor, arm);
-    for (let turn = 0; turn < turns; turn++) editor.rotate(0);
+    editor.rotate(0, -1);
     await armSeated();
     editor.click(0, 0, 0);
     await turnedCopiesSettled(editor);

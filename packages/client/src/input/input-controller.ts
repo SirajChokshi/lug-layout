@@ -27,6 +27,7 @@ import {
   runEditorAction,
   runPlayAction,
   showKeyboardCursor,
+  selectionCommandCanWait,
   trackCommandCanWait,
   type CommandId,
   type CommandMatch,
@@ -393,8 +394,18 @@ export class InputController implements IInputController {
     );
   }
 
+  private defersSelectionCommand(id: CommandId): boolean {
+    return selectionCommandCanWait(
+      id,
+      this.editor.snapshot(),
+      this.play.snapshot(),
+      this.viewing(),
+      this.editor.inputWaiting(),
+    );
+  }
+
   private keyEnabled(id: CommandId): boolean {
-    if (this.enabled(id)) return true;
+    if (this.enabled(id) || this.defersSelectionCommand(id)) return true;
     if (!this.defersTrackCommand(id)) return false;
     return !(id === "extend-preview" && this.enabled("cursor-commit"));
   }
@@ -523,19 +534,43 @@ export class InputController implements IInputController {
       this.play.snapshot(),
       this.viewing(),
     );
+    const pasteWaits = match.id === "paste" && this.defersSelectionCommand(match.id);
     const waitsItsTurn =
-      blocked?.status === "no-change" &&
-      WAITS_BEHIND_QUEUED_EDITS.has(match.id) &&
-      this.editor.queuedEditsWaiting?.() === true;
+      pasteWaits ||
+      (blocked?.status === "no-change" &&
+        WAITS_BEHIND_QUEUED_EDITS.has(match.id) &&
+        this.editor.queuedEditsWaiting?.() === true);
     const shared = candidates.length > 1;
+    const turns = match.id === "rotate" || match.id === "rotate-back";
+    const deferSelection =
+      !pasteWaits &&
+      this.defersSelectionCommand(match.id) &&
+      !this.defersTrackCommand(match.id) &&
+      (!turns || blocked !== null);
     const deferTrack =
-      blocked !== null ? this.keyEnabled(match.id) : shared && this.defersTrackCommand(match.id);
-    const block = waitsItsTurn || deferTrack ? null : blocked;
+      !deferSelection &&
+      !pasteWaits &&
+      (blocked !== null ? this.keyEnabled(match.id) : shared && this.defersTrackCommand(match.id));
+    const block = waitsItsTurn || deferTrack || deferSelection ? null : blocked;
     if (block !== null) {
       if (!press.repeat) reportBlockedCommand(this.outcomes, match.id, block);
       return panKey || this.claims(focus, key, spec) ? "editor" : "native";
     }
-    if (deferTrack) {
+    if (deferSelection) {
+      this.editor.afterInput(() => {
+        const later = commandBlocker(
+          match.id,
+          this.editor.snapshot(),
+          this.play.snapshot(),
+          this.viewing(),
+        );
+        if (later !== null) {
+          if (!press.repeat) reportBlockedCommand(this.outcomes, match.id, later);
+          return;
+        }
+        this.runMatchNow(match, press.timeStampMs);
+      });
+    } else if (deferTrack) {
       this.editor.inOrder(
         () => {
           this.editor.updateTrackPreview();
