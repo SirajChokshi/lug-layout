@@ -682,7 +682,8 @@ for (const viewport of PHONE_VIEWPORTS) {
     }) => {
       await openEditor(page, "station-street");
       const notices = page.getByRole("region", { name: "Notices" });
-      await expect(notices.getByRole("status")).toContainText(OPENED_NOTICE);
+      await expect(notices).toContainText(OPENED_NOTICE);
+      await expect(page.getByRole("status").filter({ hasText: OPENED_NOTICE })).toHaveCount(1);
       await expect(notices).toHaveCount(0);
       const notice = notices.getByRole("alert");
       for (const [toggle, drawer] of [

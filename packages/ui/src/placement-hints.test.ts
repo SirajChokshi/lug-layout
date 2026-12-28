@@ -10,8 +10,10 @@ import {
   type EditorSnapshot,
   type HoverRefusalHit,
   type IEditor,
+  type IToolTips,
   type PlacementHover,
   type PlaySnapshot,
+  type ShellMode,
 } from "@brr/client";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { Container } from "inversify";
@@ -135,6 +137,13 @@ function placing(
   };
 }
 
+const NO_TIPS: IToolTips = {
+  subscribe: () => () => undefined,
+  shown: () => null,
+  enter: () => undefined,
+  dismiss: () => undefined,
+};
+
 function hintScene(
   first: Partial<PlacementHover> = { settled: false },
   firstWaiting: string | null = null,
@@ -153,12 +162,7 @@ function hintScene(
         snapshot,
         play,
         shellMode: "build",
-        toolTips: {
-          subscribe: () => () => undefined,
-          shown: () => null,
-          enter: () => undefined,
-          dismiss: () => undefined,
-        },
+        toolTips: NO_TIPS,
         welcomeOpen: false,
         camera,
         onTryAgain: () => editor.retryStart(),
@@ -222,6 +226,40 @@ function changes(node: Element): () => number {
   observer.observe(node, { childList: true, subtree: true, characterData: true });
   return () => observer.takeRecords().length;
 }
+
+const LIVE_REGIONS = '[aria-live]:not([aria-live="off"]), [role="status"]:not([aria-live])';
+
+it("shows the keys that work now in Build and in Play and announces only the tool's name, never the keys", () => {
+  const { editor, play, camera } = services({ status: "ready" });
+  const status = (shellMode: ShellMode, driven: PlaySnapshot) =>
+    createElement(ToolStatus, {
+      snapshot: editor.snapshot(),
+      play: driven,
+      shellMode,
+      toolTips: NO_TIPS,
+      welcomeOpen: false,
+      camera,
+      onTryAgain: () => editor.retryStart(),
+      onToggleSeated: () => editor.toggleSeated(),
+    });
+  const { container, rerender } = render(status("build", play));
+  const read = () => ({
+    shown: screen.getAllByRole("listitem").map((hint) => hint.lastElementChild?.textContent),
+    announced: [...container.querySelectorAll(LIVE_REGIONS)]
+      .map((region) => region.textContent)
+      .filter(Boolean),
+  });
+  const building = read();
+  rerender(status("play", { ...play, status: "running", targetLduPerS: 100 }));
+  const playing = read();
+
+  expect(building.shown).toContain("find a part");
+  expect(playing.shown).toContain("stop");
+  expect({ building: building.announced, playing: playing.announced }).toEqual({
+    building: ["Select"],
+    playing: ["Playing"],
+  });
+});
 
 it("says nothing while an assist search is unsettled, shows the searching cue only after a beat, then speaks the settled refusal once it holds steady", () => {
   const { shown, show } = hintScene();
