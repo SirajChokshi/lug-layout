@@ -1,6 +1,7 @@
 import {
   LISTED_ROAD_ISSUES,
   roadsMeet,
+  STUD_LDU,
   type CanvasCue,
   type IEditor,
   type IEditorCamera,
@@ -69,8 +70,14 @@ function studs(count: number): string {
   return `${integer.format(count)} ${count === 1 ? "stud" : "studs"}`;
 }
 
+function edgePlace({ side, line, from, to }: RoadIssueView): string {
+  const across = Math.round(line / STUD_LDU);
+  const along = Math.round((from + to) / 2 / STUD_LDU);
+  return side === "minX" || side === "maxX" ? `${across}, ${along}` : `${along}, ${across}`;
+}
+
 function issueText(snapshot: ShellSnapshot, issue: RoadIssueView): string {
-  const where = `${shortName(snapshot, issue.item)}, ${studs(issue.cells)}`;
+  const where = `${shortName(snapshot, issue.item)}, ${studs(issue.cells)}, at ${edgePlace(issue)}`;
   return issue.status === "mismatch" ? `Doesn't line up: ${where}` : `Open end: ${where}`;
 }
 
@@ -94,6 +101,7 @@ function RoadIssues({
           <span>{issueText(snapshot, issue)}</span>
           <button
             type="button"
+            aria-label={`Show ${issueText(snapshot, issue)}`}
             onClick={() => {
               camera.focus(issue.frame);
               revealCanvas();
