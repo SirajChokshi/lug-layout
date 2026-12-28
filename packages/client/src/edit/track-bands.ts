@@ -134,6 +134,7 @@ export class TrackBands {
   private readonly detachedBands = new Map<LayingBand, SupportBand>();
   private readonly solidBands = new BandTable<DragField>();
   private readonly layerBands = new BandTable<ReadonlyArray<SolidLayer>>();
+  private readonly lyingBands = new Map<number, DragField>();
   private readonly taller = new Map<number, TrackBands>();
   private changes = 0;
 
@@ -165,6 +166,7 @@ export class TrackBands {
     this.supportChanged();
     this.solidBands.clear();
     this.layerBands.clear();
+    this.lyingBands.clear();
     for (const bands of this.taller.values()) bands.changed();
   }
 
@@ -326,6 +328,20 @@ export class TrackBands {
       new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED, this.pieceName),
     );
     this.solidBands.set(lowPlates, highPlates, field);
+    return field;
+  }
+
+  lyingAt(yPlates: number): DragField {
+    const known = this.lyingBands.get(yPlates);
+    if (known) return known;
+    const levelLdu = yPlates * PLATE_LDU;
+    const outlines = this.sharingHeight(yPlates, yPlates).map((outline, placement) =>
+      this.pieces.bottomLdu(placement) <= levelLdu ? outline : null,
+    );
+    const field = this.adopted(
+      new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED, this.pieceName),
+    );
+    this.lyingBands.set(yPlates, field);
     return field;
   }
 
