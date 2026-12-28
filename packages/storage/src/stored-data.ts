@@ -1,7 +1,8 @@
 import { inject, injectable } from "inversify";
 import { ASSET_CACHE_DATABASE_NAME, BAKE_CACHE_DATABASE_NAME } from "./asset-cache.ts";
+import { CLUB_DATABASE } from "./club-library-repository.ts";
 import { openStoredDatabase, requestResult, transactionDone } from "./indexed-db.ts";
-import { INDEXED_DB } from "./tokens.ts";
+import { INDEXED_DB, WORLD_REPOSITORY } from "./tokens.ts";
 import {
   DELETED_WORLDS_DATABASE,
   IMPORT_DATABASE,
@@ -11,6 +12,7 @@ import {
   WORLD_INDEX_DATABASE,
   versionsDatabaseName,
   worldDatabaseName,
+  type IWorldRepository,
 } from "./world-repository.ts";
 
 const DATABASE_PREFIX = "brr-";
@@ -22,8 +24,9 @@ const UNMOVED_DATABASES: ReadonlyArray<string> = [
   ASSET_CACHE_DATABASE_NAME,
   BAKE_CACHE_DATABASE_NAME,
 ];
-const PAGED_DATABASES: ReadonlyArray<string> = [IMPORT_DATABASE, KIT_DATABASE];
+const PAGED_DATABASES: ReadonlyArray<string> = [IMPORT_DATABASE, KIT_DATABASE, CLUB_DATABASE];
 const PAGE_BYTES = 4_194_304;
+const UNREADABLE_VERSION = 0;
 
 interface StoredIndex {
   readonly name: string;
@@ -63,6 +66,8 @@ export interface StoredPage {
 
 export type StoredSettings = Readonly<Record<string, string>>;
 
+export class StoredDataSourceGone extends Error {}
+
 export interface StoredDataSource {
   databases(): Promise<ReadonlyArray<StoredDatabase>>;
   page(database: string, after: StoredPosition | null): Promise<StoredPage>;
@@ -85,6 +90,19 @@ export interface IStoredData extends StoredDataSource {
     from: StoredDataSource,
     progress: (progress: BringProgress) => void,
   ): Promise<BroughtLayouts>;
+}
+
+function unmovedText(
+  worlds: number,
+  total: number,
+  missing: ReadonlyArray<string>,
+  error: unknown,
+): string {
+  const reason = error instanceof Error ? error.message : String(error);
+  const rest = missing.join(" and ");
+  if (worlds === 0) return `every layout moved, but some of their ${rest} didn't (${reason}).`;
+  const others = rest === "" ? "" : `, and neither did some ${rest}`;
+  return `${worlds} of ${total} layouts didn't move${others} (${reason}).`;
 }
 
 function isKept(name: string): boolean {
@@ -194,11 +212,14 @@ async function hasRecords(db: IDBDatabase): Promise<boolean> {
 
 @injectable()
 export class BrowserStoredData implements IStoredData {
-  constructor(@inject(INDEXED_DB) private readonly factory: IDBFactory) {}
+  constructor(
+    @inject(INDEXED_DB) private readonly factory: IDBFactory,
+    @inject(WORLD_REPOSITORY) private readonly worlds: Pick<IWorldRepository, "relistStored">,
+  ) {}
 
   private async names(): Promise<string[]> {
     const databases = await this.factory.databases();
-    const deleted = databasesOf(await this.deletedHere());
+    const deleted = databasesOf(await this.deletedHere().catch(() => new Set<string>()));
     return databases.flatMap(({ name }) =>
       name !== undefined && isKept(name) && !deleted.has(name) ? [name] : [],
     );
@@ -219,13 +240,21 @@ export class BrowserStoredData implements IStoredData {
 
   async layouts(): Promise<number> {
     const worlds = (await this.names()).filter(isWorld);
-    const stored = await Promise.all(worlds.map((name) => this.withStored(name, hasRecords)));
+    const stored = await Promise.all(
+      worlds.map((name) => this.withStored(name, hasRecords).catch(() => true)),
+    );
     return stored.filter((holds) => holds === true).length;
   }
 
   async databases(): Promise<ReadonlyArray<StoredDatabase>> {
     const shapes = await Promise.all(
-      (await this.names()).map((name) => this.withStored(name, databaseShape)),
+      (await this.names()).map((name) =>
+        this.withStored(name, databaseShape).catch((): StoredDatabase => ({
+          name,
+          version: UNREADABLE_VERSION,
+          stores: [],
+        })),
+      ),
     );
     return shapes.flatMap((shape) => (shape === null ? [] : [shape]));
   }
@@ -290,13 +319,12 @@ export class BrowserStoredData implements IStoredData {
     shape: StoredDatabase,
     skipped: ReadonlySet<IDBValidKey>,
   ): Promise<void> {
+    let page: StoredPage | null = await from.page(shape.name, null);
     const db =
       (await openStoredDatabase(this.factory, shape.name)) ??
       (await createDatabase(this.factory, shape));
     try {
-      let after: StoredPosition | null = null;
-      do {
-        const page: StoredPage = await from.page(shape.name, after);
+      while (page !== null) {
         const records = page.records.filter(({ key }) => !skipped.has(key));
         if (records.length > 0) {
           const transaction = db.transaction(
@@ -306,8 +334,8 @@ export class BrowserStoredData implements IStoredData {
           for (const record of records) addMissing(transaction.objectStore(record.store), record);
           await transactionDone(transaction);
         }
-        after = page.next;
-      } while (after !== null);
+        page = page.next && (await from.page(shape.name, page.next));
+      }
     } finally {
       db.close();
     }
@@ -332,31 +360,53 @@ export class BrowserStoredData implements IStoredData {
     let done = 0;
     let brought = 0;
     let alreadyHere = 0;
+    const failures: unknown[] = [];
+    const attempt = async (copy: () => Promise<void>): Promise<boolean> => {
+      try {
+        await copy();
+        return true;
+      } catch (error) {
+        if (error instanceof StoredDataSourceGone) throw error;
+        failures.push(error);
+        return false;
+      } finally {
+        progress({ done: ++done, total });
+      }
+    };
     const none = new Set<IDBValidKey>();
-    for (const shape of shared) {
-      await this.copyMissing(from, shape, none);
-      progress({ done: ++done, total });
-    }
+    const copyEach = async (copied: ReadonlyArray<StoredDatabase>): Promise<boolean> => {
+      let whole = true;
+      for (const shape of copied) {
+        if (!(await attempt(() => this.copyMissing(from, shape, none)))) whole = false;
+      }
+      return whole;
+    };
+    const missing: string[] = [];
+    if (!(await copyEach(shared))) missing.push("model files, kits or club files");
+    const notMoved = new Set<string>();
     for (const shape of worlds) {
-      if ((await this.withStored(shape.name, hasRecords)) === true) {
-        alreadyHere += 1;
-      } else {
+      const moved = await attempt(async () => {
+        if ((await this.withStored(shape.name, hasRecords)) === true) {
+          alreadyHere += 1;
+          return;
+        }
         await this.copyMissing(from, shape, none);
         if ((await this.withStored(shape.name, hasRecords)) === true) brought += 1;
-      }
-      progress({ done: ++done, total });
+      });
+      if (!moved) notMoved.add(shape.name.slice(WORLD_DATABASE_PREFIX.length));
     }
-    for (const shape of index) await this.copyMissing(from, shape, deletedHere);
+    for (const shape of index) {
+      await this.copyMissing(from, shape, new Set([...deletedHere, ...notMoved])).catch(
+        (error: unknown) => {
+          if (error instanceof StoredDataSourceGone) throw error;
+        },
+      );
+    }
+    await this.worlds.relistStored();
     this.addMissingSettings(await from.settings());
-    const failures: unknown[] = [];
-    for (const shape of versions) {
-      await this.copyMissing(from, shape, none).catch((error: unknown) => failures.push(error));
-      progress({ done: ++done, total });
-    }
+    if (!(await copyEach(versions))) missing.push("saved versions");
     if (failures.length > 0) {
-      const [first] = failures;
-      const reason = first instanceof Error ? first.message : String(first);
-      throw new Error(`every layout moved, but some of their saved versions didn't (${reason}).`);
+      throw new Error(unmovedText(notMoved.size, worlds.length, missing, failures[0]));
     }
     return { brought, alreadyHere };
   }
