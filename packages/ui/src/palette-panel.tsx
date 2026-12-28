@@ -1328,6 +1328,11 @@ export const PalettePanel = memo(function PalettePanel({
                 data-omr-status={omrSets?.status ?? "off"}
                 data-omr-total={omrSets?.total ?? 0}
               >
+                {nothingFound && tab === "all" && (
+                  <p className="palette-empty" data-no-results>
+                    No matches
+                  </p>
+                )}
                 {nothingFound && tab !== "all" && (
                   <NothingOnTab
                     tab={tab}
@@ -1422,11 +1427,6 @@ export const PalettePanel = memo(function PalettePanel({
                 {status === "offline" && (
                   <p className="palette-hint" data-search-offline>
                     Search offline
-                  </p>
-                )}
-                {nothingFound && tab === "all" && (
-                  <p className="palette-empty" data-no-results>
-                    No matches
                   </p>
                 )}
                 {hiddenThirdParty !== null && (

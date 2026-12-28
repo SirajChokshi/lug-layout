@@ -781,6 +781,7 @@ export {
   type KernelBranchAim,
   type KernelEndFit,
   type KernelEndFitOf,
+  MODEL_END_WORDS,
   type KernelModelAt,
   type KernelBranchSide,
   type KernelStrokeLine,

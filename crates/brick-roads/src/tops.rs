@@ -8,7 +8,6 @@ use crate::meeting::Surroundings;
 use crate::surface::{cos_of, sin_of};
 
 const TOP_GRID_LDU: f64 = STUD_LDU as f64;
-const HALF_STUD: f64 = STUD_LDU as f64 / 2.0;
 const SIXTEENTHS: f64 = SIXTEENTHS_PER_LDU as f64;
 const IDENTIFIED_SIXTEENTHS: f64 = IDENTIFY_ACCEPTED_LDU * SIXTEENTHS;
 
@@ -275,11 +274,7 @@ impl PlacedTops {
 }
 
 impl Surroundings for PlacedTops {
-    fn beside_at(&self, cell_x: i32, cell_z: i32, from_x: i32, from_z: i32) -> Option<(i32, f64)> {
-        let x = f64::from(cell_x) * f64::from(STUD_LDU) + HALF_STUD;
-        let z = f64::from(cell_z) * f64::from(STUD_LDU) + HALF_STUD;
-        let from_centre_x = f64::from(from_x) * f64::from(STUD_LDU) + HALF_STUD;
-        let from_centre_z = f64::from(from_z) * f64::from(STUD_LDU) + HALF_STUD;
+    fn beside_at(&self, x: f64, z: f64, from_x: f64, from_z: f64) -> Option<(i32, f64)> {
         let mut beside: Option<(i32, f64)> = None;
         for placed in self.over(x, z) {
             if placed.body.road {
@@ -287,7 +282,7 @@ impl Surroundings for PlacedTops {
             }
             let at = placed.top_over(x, z);
             let highest = beside.map_or(f64::NEG_INFINITY, |(_, top)| top);
-            if at <= highest || placed.top_over(from_centre_x, from_centre_z) != f64::NEG_INFINITY {
+            if at <= highest || placed.top_over(from_x, from_z) != f64::NEG_INFINITY {
                 continue;
             }
             beside = Some((placed.id, at));
@@ -448,7 +443,7 @@ mod tests {
                         beside = Some((model.id, at));
                     }
                     assert_eq!(
-                        tops.beside_at(cell_x, cell_z, cell_x + 1, cell_z),
+                        tops.beside_at(centre_x, centre_z, from_x, from_z),
                         beside.map(|(id, top)| (id, top_in_sixteenths(top))),
                         "beside {cell_x}, {cell_z}"
                     );

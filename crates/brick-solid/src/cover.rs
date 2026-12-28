@@ -652,7 +652,6 @@ struct ModelSolids<'a> {
     materials: Vec<Vec<Material>>,
     placed: Vec<Option<Placed>>,
     index: InstanceTree,
-    anchors: FxHashMap<[i64; 3], Vec<usize>>,
     coordinates_bounded: bool,
 }
 
@@ -670,8 +669,7 @@ impl<'a> ModelSolids<'a> {
             }
         }
         let mut members = Vec::new();
-        let mut anchors: FxHashMap<[i64; 3], Vec<usize>> = FxHashMap::default();
-        let placed = instances
+        let placed: Vec<Option<Placed>> = instances
             .iter()
             .zip(boxes)
             .enumerate()
@@ -680,10 +678,6 @@ impl<'a> ModelSolids<'a> {
                 let inherited_opaque = opacity.opaque(instance.color);
                 members.push((i, Bounds { min, max }.padded(WELD_EPSILON_LDU)));
                 let translation = translation(instance.matrix);
-                anchors
-                    .entry(translation.map(broad_cell))
-                    .or_default()
-                    .push(i);
                 Some(Placed {
                     part: instance.part,
                     bounds: Bounds { min, max }.padded(WELD_EPSILON_LDU),
@@ -699,13 +693,13 @@ impl<'a> ModelSolids<'a> {
                 })
             })
             .collect();
+        let origins = placed.iter().flatten().map(|placed| &placed.translation);
         ModelSolids {
             solids,
             materials,
+            coordinates_bounded: coordinates_bounded(boxes.iter().flatten().chain(origins)),
             placed,
             index: InstanceTree::build(members),
-            anchors,
-            coordinates_bounded: coordinates_bounded(boxes),
         }
     }
 
@@ -735,22 +729,18 @@ impl<'a> ModelSolids<'a> {
         Some(Blocker { instance, hit })
     }
 
-    fn blocked_by(&self, blocker: Blocker, segment: &Segment) -> Option<Blocker> {
-        let placed = self.placed[blocker.instance].as_ref()?;
-        placed.bounds.entry(&segment.ray)?;
-        if !placed.blocks || !placed.cells.shares_cell(&segment.cells) {
-            return None;
-        }
-        let local = placed.local(segment)?;
-        let tree = self.tree(placed);
-        if tree.confirms(&local, blocker.hit, self.counts(placed)) {
-            return Some(blocker);
-        }
-        let hit = tree.first_hit(&local, self.counts(placed))?;
-        Some(Blocker {
-            instance: blocker.instance,
-            hit,
-        })
+    fn confirms(&self, blocker: Blocker, segment: &Segment) -> bool {
+        self.placed[blocker.instance]
+            .as_ref()
+            .is_some_and(|placed| {
+                placed.blocks
+                    && placed.cells.shares_cell(&segment.cells)
+                    && placed.bounds.entry(&segment.ray).is_some()
+                    && placed.local(segment).is_some_and(|local| {
+                        self.tree(placed)
+                            .confirms(&local, blocker.hit, self.counts(placed))
+                    })
+            })
     }
 
     fn search(&self, segment: &Segment) -> Option<Blocker> {
