@@ -1461,7 +1461,7 @@ interface ClickIntent {
   placement: boolean;
 }
 
-export type PlacementCommand = "cancel" | "history" | "tool" | "click";
+export type PlacementCommand = "cancel" | "history" | "tool" | "click" | "cursor";
 
 interface QueuedClick extends Omit<QueuedPlacement, "item" | "rot" | "location"> {
   readonly intent: ClickIntent;
@@ -1876,6 +1876,8 @@ export interface IEditor extends IBomSource, ISheetDownloadSource, IWorldFiles {
   aimKeyboard(step: KeyboardStep): void;
   commitKeyboard(eventTimeMs: number, aimPasteOffLayout?: () => void): void;
   releaseKeyboard(): void;
+  pointerCell(): LatticeCell | null;
+  cursorUnchanged(): () => boolean;
   selectNext(step: 1 | -1): void;
   holdPointer(pressed: boolean): void;
   click(ndcX: number, ndcY: number, eventTimeMs: number): void;
@@ -1918,6 +1920,7 @@ export interface IEditor extends IBomSource, ISheetDownloadSource, IWorldFiles {
   inOrder(run: () => void, leavesWorld?: boolean, command?: PlacementCommand): void;
   afterInput(run: () => void): void;
   inputWaiting(): boolean;
+  inputFollows(): boolean;
   queuedEditsWaiting?(): boolean;
   updateTrackPreview(): void;
   moveSelectionBy(dx: number, dz: number, eventTimeMs: number): void;
@@ -5761,6 +5764,7 @@ class ActionInput {
   clickCutoff = 0;
   cursorMoves = 0;
   handClaim = 0;
+  pointerTakes = 0;
 
   copy(input: ActionInput): void {
     this.handClaim = input.handClaim;
@@ -5768,6 +5772,7 @@ class ActionInput {
     this.clickIntent = input.clickIntent;
     this.clickCutoff = input.clickCutoff;
     this.cursorMoves = input.cursorMoves;
+    this.pointerTakes = input.pointerTakes;
     this.pointerNdcX = input.pointerNdcX;
     this.pointerNdcY = input.pointerNdcY;
     this.hitX = input.hitX;
@@ -13481,10 +13486,12 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   chooseItem(id: string | null, toggles = false): void {
+    if (id !== null) {
+      this.chooseItemFrom(id, this.heldFromKeyboard ?? this.keyboardPicks(), toggles);
+      return;
+    }
     this.forgetPick();
-    const run = (): void => this.chooseItemNow(id, false, toggles);
-    if (id !== null) this.pendingPicks.add(run);
-    this.settleEdit(run);
+    this.settleEdit(() => this.chooseItemNow(null, false, toggles));
   }
 
   private chooseItemNow(
@@ -13498,14 +13505,11 @@ export class Editor implements IEditor, IEditedWorld {
       const fromKeyboard = this.heldFromKeyboard ?? this.keyboardPicks();
       const next = (): void => {
         if (id === null && restoring) this.settleEdit(() => this.chooseItemNow(null, true));
-        else if (handed) this.chooseItemFrom(id, fromKeyboard, false, true);
-        else if (id === null) this.chooseItem(null);
-        else this.chooseItemFrom(id, fromKeyboard, toggles);
+        else if (id === null && !handed) this.chooseItem(null);
+        else this.chooseItemFrom(id, fromKeyboard, toggles, handed);
       };
-      this.followingCutoffs.set(next, this.clickCutoff());
-      if (id === null || id !== this.state.activeItem) this.toolChanges.add(next);
       if (id !== null) this.pendingPicks.add(next);
-      this.waitBehindClick(next);
+      this.queueBehindClick(next, undefined, id === null || id !== this.state.activeItem);
       return;
     }
     if (toggles && id !== null && id === this.state.activeItem) {
@@ -15541,6 +15545,7 @@ export class Editor implements IEditor, IEditedWorld {
     input.madeAt = this.replayingInput?.madeAt ?? ++this.actionInputsMade;
     input.handClaim = this.pressedClaim();
     input.cursorMoves = this.replayingInput?.cursorMoves ?? this.cursorMoves;
+    input.pointerTakes = this.replayingInput !== null ? this.replayTakes : this.pointerTakes;
     input.pointerNdcX = this.pointerNdcX;
     input.pointerNdcY = this.pointerNdcY;
     input.hitX = this.hitX;
@@ -15769,6 +15774,7 @@ export class Editor implements IEditor, IEditedWorld {
     const previousClick = this.clickIntent;
     this.clickIntent = input.clickIntent;
     this.replayingInput = input;
+    this.replayTakes = input.pointerTakes;
     this.liveView.capture(this.backend);
     this.replayView = input.view.sameAs(this.liveView) ? null : input.view;
     this.liveActionInput = previousLive ?? live;
@@ -15783,11 +15789,17 @@ export class Editor implements IEditor, IEditedWorld {
       this.liveActionInput = previousLive;
       const result = this.saveActionInput();
       const merged = this.saveActionInput(result);
+      const takes = this.replayTakes;
+      result.pointerTakes = takes;
+      this.replayTakes = live.pointerTakes;
+      const pointerTook = takes < live.pointerTakes;
+      const tookLater = takes > live.pointerTakes;
       const cursorChanged =
+        !pointerTook &&
         (live.keyboardCursor !== null || !live.hovering) &&
         live.keyboardCursor === installed.keyboardCursor &&
         result.keyboardCursor !== installed.keyboardCursor;
-      if (!cursorChanged && (viewMoved || !this.sameActionCursor(live, input))) {
+      if (!tookLater && !cursorChanged && (viewMoved || !this.sameActionCursor(live, input))) {
         for (const field of ACTION_CURSOR_FIELDS) copyActionField(merged, live, field);
         for (const field of ACTION_CURSOR_ARRAYS) merged[field].set(live[field]);
       }
@@ -15813,7 +15825,8 @@ export class Editor implements IEditor, IEditedWorld {
       } else if (!turned && this.onlyCopySwapped(installed, result)) {
         this.keepTurnMadeMeanwhile(merged, live);
       }
-      if (result.keyboardCursor === installed.keyboardCursor)
+      if (tookLater) this.replayTakes = takes;
+      else if (result.keyboardCursor === installed.keyboardCursor || pointerTook)
         merged.keyboardCursor = live.keyboardCursor;
       if (
         result.placementMode === installed.placementMode &&
@@ -16003,11 +16016,19 @@ export class Editor implements IEditor, IEditedWorld {
         later.placementModeOverride = after.placementModeOverride;
       }
       if (before.copied !== after.copied) later.copied = after.copied;
-      if (before.keyboardCursor !== after.keyboardCursor) {
-        later.keyboardCursor = after.keyboardCursor;
-      }
+      if (
+        before.keyboardCursor !== after.keyboardCursor &&
+        later.pointerTakes === after.pointerTakes
+      )
+        this.carryKeyboardCursor(later, after);
       if (before.assistLdu !== after.assistLdu) later.assistLdu = after.assistLdu;
     }
+  }
+
+  private carryKeyboardCursor(later: ActionInput, after: ActionInput): void {
+    later.keyboardCursor = after.keyboardCursor;
+    for (const field of ACTION_CURSOR_FIELDS) copyActionField(later, after, field);
+    for (const field of ACTION_CURSOR_ARRAYS) later[field].set(after[field]);
   }
 
   private previewRefreshSerial = 0;
@@ -16164,7 +16185,15 @@ export class Editor implements IEditor, IEditedWorld {
   ): void {
     const next = (): void => run();
     const later = (): void => {
-      this.actionInputs.set(next, this.inputBehindClick(input));
+      const now = this.inputBehindClick(input);
+      const live = this.saveActionInput();
+      if (
+        input.pointerTakes === live.pointerTakes &&
+        (input.keyboardCursor !== null || live.keyboardCursor !== null)
+      ) {
+        this.carryKeyboardCursor(now, live);
+      }
+      this.actionInputs.set(next, now);
       if (this.queuedEdits.length > 0) {
         this.queueAction(next);
         return;
@@ -16181,6 +16210,7 @@ export class Editor implements IEditor, IEditedWorld {
       }
     };
     if (holdsTurn) this.toolChanges.add(later);
+    if (this.pendingPicks.has(run)) this.pendingPicks.add(later);
     if (this.waitingMemberHolds.has(run)) {
       this.waitingMemberHolds.add(later);
       this.waitingMemberHolds.add(next);
@@ -19278,6 +19308,9 @@ export class Editor implements IEditor, IEditedWorld {
 
   private readonly hoverViewNow = (): HoverView | null => this.hoverView();
 
+  private pointerTakes = 0;
+  private replayTakes = 0;
+
   aimKeyboard(step: KeyboardStep): void {
     this.dismissFillSupport();
     this.keptAim = false;
@@ -19327,7 +19360,28 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
+  pointerCell(): LatticeCell | null {
+    if (this.fillPressHoldsGhost() || (this.replayingInput === null && !this.inputWaiting()))
+      return this.state.hover;
+    return this.hovering ? { x: this.hoverX, z: this.hoverZ } : null;
+  }
+
+  cursorUnchanged(): () => boolean {
+    const takes = this.replayingInput !== null ? this.replayTakes : this.pointerTakes;
+    const { keyboardCursor, holdSerial } = this.state;
+    return () =>
+      takes === this.pointerTakes &&
+      this.state.holdSerial === holdSerial &&
+      this.state.keyboardCursor === keyboardCursor &&
+      !this.inputWaiting();
+  }
+
   releaseKeyboard(): void {
+    if (this.replayingInput === null && this.editing === 0) this.pointerTakes += 1;
+    this.hideCursor();
+  }
+
+  private hideCursor(): void {
     if (this.state.keyboardCursor === null) return;
     this.update({ keyboardCursor: null });
     this.pointerLeave();
@@ -19683,14 +19737,30 @@ export class Editor implements IEditor, IEditedWorld {
     if (command === "click") {
       const intent = this.clickIntent ?? this.newClickIntent();
       this.withClickIntent(intent, () => {
-        this.runInOrder(() => this.withClickIntent(intent, run), leavesWorld);
+        this.runInOrder(
+          () => this.withClickIntent(intent, () => this.behindClick(run)),
+          leavesWorld,
+        );
       });
+      return;
+    }
+    if (command === "cursor") {
+      this.runInOrder(() => this.behindClick(run), leavesWorld);
       return;
     }
     if (command !== undefined && command !== "history" && this.state.readOnly) {
       this.cancelWaitingPlacements();
     }
     this.runInOrder(run, leavesWorld);
+  }
+
+  private behindClick(run: () => void): void {
+    if (this.handWaits()) this.queueBehindClick(run);
+    else run();
+  }
+
+  inputFollows(): boolean {
+    return this.queuedEditsWaiting() || this.waitingBehindClick().length > 0;
   }
 
   inputWaiting(): boolean {
@@ -31806,7 +31876,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private cancelGestureNow(keepQueued = false): void {
     if (!keepQueued && !this.state.readOnly && this.clickQueued()) {
-      this.waitBehindClick(() => this.cancelGestureNow());
+      this.queueBehindClick(() => this.cancelGestureNow(), undefined, false);
       return;
     }
     this.railDragging = false;
@@ -31831,7 +31901,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.update({ selectionRefusal: null });
       }
     }
-    this.releaseKeyboard();
+    this.hideCursor();
   }
 
   private settledGroup(held: HeldGroup, aimed: GroupPlacement | null): GroupPlacement | null {

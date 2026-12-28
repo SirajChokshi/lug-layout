@@ -9,11 +9,14 @@ import {
   messageChannelPorts,
 } from "../layout/layout-module.test-support.ts";
 import { LAYOUT_PENDING } from "../layout/layout-link.ts";
-import type { IInputController } from "../input/input-controller.ts";
+import type { IEditorCamera } from "../camera/editor-camera.ts";
+import type { IInputController, KeyRoute } from "../input/input-controller.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
 import type { ITrainPlay } from "../play/train-play.ts";
 import {
+  EDITOR_CAMERA,
+  HOTBAR,
   INPUT_CONTROLLER,
   LAYER_SERVICE,
   LAYOUT_DRIVE,
@@ -97,6 +100,7 @@ export class Builder {
   private holding = false;
   private started: Editor | null = null;
   private bound: Container | null = null;
+  private focusOwed: (() => void) | null = null;
 
   static async start(parts: Parts): Promise<Builder> {
     const builder = new Builder(parts);
@@ -118,6 +122,10 @@ export class Builder {
 
   private get input(): IInputController {
     return this.container.get(INPUT_CONTROLLER);
+  }
+
+  get camera(): IEditorCamera {
+    return this.container.get(EDITOR_CAMERA);
   }
 
   get play(): ITrainPlay {
@@ -202,12 +210,51 @@ export class Builder {
     };
   }
 
-  key(key: string, ctrlKey = false): void {
-    this.input.keyDown({
+  useKeyboard(): void {
+    this.input.setShell({
+      runShellCommand: () => undefined,
+      savePicture: () => undefined,
+      overlayOpen: () => false,
+      devCommands: () => false,
+      closeOverlay: () => undefined,
+      focusLayout: (focused) => {
+        this.focusOwed = focused ?? null;
+      },
+    });
+  }
+
+  async fillHotbar(): Promise<void> {
+    for (const part of this.items.keys()) {
+      this.act({ kind: "pick", part });
+      await this.settled();
+      this.act({ kind: "click", x: 800 * part, z: 1200 });
+      await this.settled();
+    }
+    await this.clear();
+  }
+
+  keyboardPick(part: number): void {
+    this.input.noteKeyboardActivation();
+    this.editor.chooseItem(this.item(part));
+    this.input.forgetKeyboardActivation();
+  }
+
+  hotbar(part: number): void {
+    const item = this.item(part);
+    const slot = this.container
+      .get(HOTBAR)
+      .snapshot()
+      .slots.findIndex((each) => each.item === item);
+    if (slot < 0) throw new Error(`part ${part} isn't on the hotbar`);
+    this.key(String(slot + 1));
+  }
+
+  key(key: string, ctrlKey = false, shiftKey = false): KeyRoute {
+    return this.input.keyDown({
       key,
       ctrlKey,
       metaKey: false,
-      shiftKey: false,
+      shiftKey,
       altKey: false,
       repeat: false,
       composing: false,
@@ -549,6 +596,9 @@ export class Builder {
     await new Promise((resolve) => {
       setTimeout(resolve, 0);
     });
+    const owed = this.focusOwed;
+    this.focusOwed = null;
+    owed?.();
   }
 
   private busy(): boolean {
@@ -611,7 +661,7 @@ export class Builder {
       case "point":
       case "click": {
         const [ndcX, ndcY] = this.ndcOf(step.x, step.z);
-        editor.pointerMove(ndcX, ndcY);
+        this.input.hover(ndcX, ndcY);
         if (step.kind === "point") return;
         const press = editor.deferPointerGesture(ndcX, ndcY);
         if (press !== null) press.end(ndcX, ndcY, 0, false, false);
