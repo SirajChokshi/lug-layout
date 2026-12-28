@@ -203,7 +203,7 @@ import { tippedVariantFile } from "./tipped-variant.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
 import { turnedFrameVariantFile, type FrameTurn } from "./turned-frame-file.ts";
 import { PLAIN_NUMBER, firstNumberedName, unusedName } from "./numbered-name.ts";
-import { creditsForExport } from "./world-credits.ts";
+import { creditsForExport, unloadedModelCredit } from "./world-credits.ts";
 import type { GhostMember } from "./group-ghost.ts";
 import { omrErrataOf } from "../catalog/recorded-corrections.ts";
 
@@ -5442,16 +5442,11 @@ export class WorldSession implements IWorldSession {
       ...archive.shards.flatMap((shard) => shard.placements),
       ...consists.flatMap((consist) => [consist, ...(consist.coupled ?? [])]),
     ];
-    const files = new Set(archive.imports.map((file) => file.sha256));
-    const edited = this.editedWorld();
-    const imported = edited
-      .importedCredits([...files])
-      .filter((model) => files.has(model.sha256) && this.importedFiles.has(model.sha256));
     return this.credits.exportText(
       creditsForExport(
         view,
-        edited.creditsFor(records),
-        await this.importedModelCredits(imported, view),
+        this.editedWorld().creditsFor(records),
+        await this.packedModelCredits(archive.imports, view),
       ),
     );
   }
@@ -5700,20 +5695,18 @@ export class WorldSession implements IWorldSession {
       const current = this.current;
       if (!current) throw new Error("no world is open");
       const edited = this.editedWorld();
-      const kept = [...this.keptModels].filter((sha256) => this.importedFiles.has(sha256));
       const loadedCredits = await this.loadCredits();
-      const imported = await this.importedModelCredits(edited.importedCredits(kept), loadedCredits);
-      const credits = this.credits.exportText(
-        creditsForExport(loadedCredits, edited.placedCredits(), imported),
-      );
       await this.sheetSetsLoaded();
       if (this.planEditsWaiting()) await this.saveBeforeExport();
       const { contents, shards, notes, manifest } = this.persisted(current);
+      const placed = edited.placedCredits();
       const { files: models, missing } = await this.filesToExport(
         shards,
         contents.consists,
         manifest.models ?? [],
       );
+      const imported = await this.packedModelCredits(models, loadedCredits);
+      const credits = this.credits.exportText(creditsForExport(loadedCredits, placed, imported));
       const underlay = current.underlay?.file;
       const imports =
         underlay && !models.some((file) => file.sha256 === underlay.sha256)
@@ -5811,6 +5804,23 @@ export class WorldSession implements IWorldSession {
     return file;
   }
 
+  private async packedModelCredits(
+    files: ReadonlyArray<ImportedFile>,
+    credits: Pick<CreditsView, "pinnedOmrErrata">,
+  ): Promise<ReadonlyArray<ImportedModelCredit>> {
+    const packed = new Set(files.map(({ sha256 }) => sha256));
+    const loaded = this.editedWorld()
+      .importedCredits([...packed])
+      .filter(({ sha256 }) => packed.has(sha256) && this.importedFiles.has(sha256));
+    const credited = new Set(loaded.map(({ sha256 }) => sha256));
+    const unloaded = files.filter(({ sha256 }) => !credited.has(sha256));
+    const [full, partial] = await Promise.all([
+      this.importedModelCredits(loaded, credits),
+      Promise.all(unloaded.map((file) => unloadedModelCredit(file, credits))),
+    ]);
+    return bySha256([...full, ...partial]);
+  }
+
   private importedModelCredits(
     models: ReadonlyArray<WorldImportCredit>,
     credits: Pick<CreditsView, "pinnedOmrErrata">,
@@ -5822,6 +5832,7 @@ export class WorldSession implements IWorldSession {
         sha256: model.sha256,
         authors: [...new Set(model.credit.sections.map((section) => section.author))],
         licenses: [...new Set(model.credit.sections.flatMap((section) => section.license ?? []))],
+        loaded: true,
         errata: await omrErrataOf(this.loadedImport(model.sha256), credits.pinnedOmrErrata),
         parts:
           model.parts === null
