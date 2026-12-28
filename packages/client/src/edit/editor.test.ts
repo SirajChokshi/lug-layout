@@ -66857,6 +66857,62 @@ describe("names and owners", () => {
     expect(seen).toEqual({ world: each, kit: each, paste: each });
   }, 240_000);
 
+  it("brings a reviewed member file's inventory to the builder of that name here only when one of that builder's contributions is chosen", async () => {
+    const { editor, backend, container } = await storingEditor(new IDBFactory());
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    const inventory = { name: "parts.csv", csv: "Part,Color,Quantity\n3001,4,3\n" };
+    for (const [owner, name] of ["Ada", "Bob"].entries()) {
+      await place(cottage, owner * 400, 0);
+      expect(roster.add(name).ok).toBe(true);
+      expect(roster.setInventory(owner, inventory)).toEqual([]);
+      selectAt(editor, backend, owner * 400, 0);
+      editor.labelSelection({ owner }, 0);
+    }
+    const member = await editor.exportWorld();
+    expect(await editor.newWorld("show")).toBe(true);
+    for (const name of ["Ada", "Bob"]) expect(roster.add(name).ok).toBe(true);
+
+    const shown: string[][] = [];
+    const added = await editor.reviewMemberWorld(
+      { name: member.fileName, bytes: member.bytes },
+      async (review) => {
+        const adas = review.contributions
+          .filter((item) => item.builder === 0)
+          .map((item) => item.id);
+        const checked = await review.check(adas);
+        shown.push(
+          review.initialCheck.builders.map(({ status }) => status),
+          checked.builders.map(({ status }) => status),
+          roster.contributors().map((builder) => builder.inventory?.name ?? "none"),
+        );
+        expect(await review.apply({ selected: adas, placement: "saved" })).toBeNull();
+      },
+    );
+
+    expect({
+      added,
+      shown,
+      inventories: roster.contributors().map((builder) => builder.inventory?.name ?? "none"),
+    }).toEqual({
+      added: true,
+      shown: [
+        [
+          "Already in this world, takes the file's parts inventory",
+          "Already in this world, takes the file's parts inventory",
+        ],
+        ["Already in this world, takes the file's parts inventory", "No contributions selected"],
+        ["none", "none"],
+      ],
+      inventories: ["parts.csv", "none"],
+    });
+  }, 240_000);
+
   it("credits track that arrives from another world, as a member's file or a pasted copy, to its builder with a colour free here", async () => {
     const { editor, backend, container } = await storingEditor(new IDBFactory());
     const roster = container.get(CONTRIBUTOR_ROSTER);
