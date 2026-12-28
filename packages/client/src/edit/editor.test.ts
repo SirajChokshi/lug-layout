@@ -14789,6 +14789,37 @@ describe("track drawn across my own siding, which sits off the stud grid", () =>
     expect(editor.dump().laidTrack).toEqual(track);
   }, 240_000);
 
+  it("is drawn the same, and an oval can be laid, while my own track part is placed elsewhere", async () => {
+    const alone = await mySidingCrossed();
+    const drawn = trackByMySiding(alone.editor, alone.backend);
+    const mine = await myOffGridSiding();
+    const { editor, backend } = mine;
+    const name = "my-own-straight.mpd";
+    const own = await importUserFile(
+      editor,
+      name,
+      userPartFile(
+        name,
+        ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat"],
+        [{ name: "my-straight.dat", lines: nineVoltStraightBody() }],
+      ),
+    );
+    await placer(editor, backend)(own, 6400, 0);
+    const { derived } = modelTrackState(editor);
+    editor.chooseItem(blueprintId("oval", TRACK_SYSTEM));
+    clickGround(editor, backend, 0, 6400);
+    const oval = editor.dump().laidTrack.length;
+    editor.undo(0);
+    editor.chooseItem(null);
+    await crossedAtOrigin(mine);
+    const track = editor.dump().laidTrack;
+
+    expect(derived).toBe(1);
+    expect(oval).toBeGreaterThan(0);
+    expect(track.filter((piece) => piece.runFrame !== undefined)).toHaveLength(drawn.laid);
+    expect(track).toEqual(alone.editor.dump().laidTrack);
+  }, 240_000);
+
   it("isn't called already placed when its plan file is opened over the same siding from an older file, whose track lies off the siding", async () => {
     const { editor, container } = await mySidingCrossed();
     const { planId } = container
