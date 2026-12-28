@@ -1,4 +1,4 @@
-use brick_ldraw::lsynth::{LsynthGroups, NO_ELEMENT};
+use brick_ldraw::lsynth::{LsynthGroups, LONGEST_LABEL, NO_ELEMENT};
 use brick_ldraw::model::bake_model;
 
 const FREIGHT_LOADING_STATION: &str = include_str!("../../../packages/import/test-data/4557-1.mpd");
@@ -149,4 +149,70 @@ fn my_fuel_pumps_lsynth_hose_is_its_block_of_50_segments_and_its_hose_ends_stay_
             instance_element: expected,
         }
     );
+}
+
+#[test]
+fn a_title_of_thousands_of_letters_is_not_kept_whole_for_each_time_its_hose_is_placed() {
+    let title = |letters: usize| "é".repeat(letters);
+    let named = |letters: usize| {
+        let mut lines = vec!["0 FILE main.ldr".to_string()];
+        for part in [
+            "string.dat",
+            "3001.dat",
+            "string.dat",
+            "hose.ldr",
+            "hose.ldr",
+        ] {
+            lines.push(placed(BLACK, part));
+        }
+        lines.extend(lsynth_part(
+            "string.dat",
+            &format!("LSynth {}", title(letters)),
+        ));
+        lines.extend([
+            "0 FILE hose.ldr".to_string(),
+            format!("0 {}", title(letters)),
+            "0 !LDCAD CONTENT [type=path] [looped=false]".to_string(),
+            "0 !LDCAD PATH_POINT [posOri=0 0 0 0 -1 0 1 0 0 0 0 1]".to_string(),
+            "0 !LDCAD PATH_POINT [posOri=100 0 0 0 -1 0 1 0 0 0 0 1]".to_string(),
+            format!("0 !LDCAD PATH_SKIN [donPart={}]", title(letters)),
+        ]);
+        groups(&lines)
+    };
+    assert_eq!(named(LONGEST_LABEL).labels, vec![title(LONGEST_LABEL); 4]);
+    let long = named(LONGEST_LABEL * 50);
+    assert_eq!(long.labels, vec![format!("{}…", title(LONGEST_LABEL)); 4]);
+    let notes: Vec<usize> = long
+        .provenance
+        .iter()
+        .flatten()
+        .map(|note| note.chars().count())
+        .collect();
+    assert_eq!(notes, [LONGEST_LABEL + 1; 2]);
+}
+
+#[test]
+fn a_hose_of_two_hundred_thousand_differently_named_segments_is_grouped_without_comparing_them_all()
+{
+    let segments = 200_000;
+    let mut lines = vec![
+        "0 FILE main.ldr".to_string(),
+        "0 SYNTH BEGIN".to_string(),
+        "0 SYNTH SYNTHESIZED BEGIN".to_string(),
+    ];
+    lines.extend((0..segments).map(|at| placed(BLACK, &format!("segment-{at:06}.dat"))));
+    lines.push("0 SYNTH SYNTHESIZED END".to_string());
+    lines.push("0 SYNTH END".to_string());
+    for _ in 0..segments {
+        lines.push("0 SYNTH BEGIN BAND 0".to_string());
+        lines.push(placed(BLACK, "string.dat"));
+        lines.push("0 SYNTH END".to_string());
+    }
+    lines.extend(lsynth_part("string.dat", "LSynth string"));
+    let found = groups(&lines);
+    assert_eq!(found.labels.len(), segments + 1);
+    let expected: Vec<i32> = std::iter::repeat_n(0, segments)
+        .chain(1..=segments as i32)
+        .collect();
+    assert_eq!(found.instance_element, expected);
 }

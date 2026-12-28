@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use crate::pose::inverse;
@@ -94,6 +94,53 @@ pub fn keyed_spindle(
     let mut bands = Rc::unwrap_or_clone(surfaces);
     bands.extend(along);
     Some((spindle(instance, &bands)?, Rc::new(bands)))
+}
+
+pub const MAX_MIRROR_READINGS: usize = 1_000_000;
+
+pub fn mirror_centres(bands: &[RollingSurface], readings_left: &mut usize) -> BTreeSet<i64> {
+    let mut spend = |readings: usize| {
+        let left = readings_left.checked_sub(readings);
+        *readings_left = left.unwrap_or(*readings_left);
+        left.is_some()
+    };
+    let mut centres = BTreeSet::new();
+    if !spend(bands.len().saturating_mul(bands.len())) {
+        return centres;
+    }
+    for left in bands {
+        for right in bands {
+            let mirrored = left.to <= right.from
+                && right.to.sub(&right.from) == left.to.sub(&left.from)
+                && right.radii == [left.radii[1].clone(), left.radii[0].clone()];
+            if mirrored {
+                let doubled = left.from.add(&right.to);
+                if let Some(halves) = doubled.grid() {
+                    centres.insert(i64::from(halves));
+                }
+            }
+        }
+    }
+    let readings = [bands.len(), deepest_overlap(bands)]
+        .into_iter()
+        .fold(centres.len(), usize::saturating_mul);
+    if !spend(readings) {
+        centres.clear();
+    }
+    centres
+}
+
+fn deepest_overlap(bands: &[RollingSurface]) -> usize {
+    let mut starts: Vec<&BandStep> = bands.iter().map(|band| &band.from).collect();
+    let mut ends: Vec<&BandStep> = bands.iter().map(|band| &band.to).collect();
+    brick_math::sort(&mut starts);
+    brick_math::sort(&mut ends);
+    starts
+        .iter()
+        .enumerate()
+        .map(|(opened, start)| opened + 1 - ends.partition_point(|end| end <= start))
+        .max()
+        .unwrap_or(0)
 }
 
 pub fn across(axis: usize) -> [usize; 2] {
