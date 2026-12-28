@@ -380,8 +380,8 @@ function withRollingWheel() {
 const LIBRARY_PARTS = "library-parts.json";
 const OMR_SETS = "omr-sets.json";
 const MODEL_GLYPH = "model-scene.glyph";
-const GLYPH_MAGIC = "BRRGLYF1";
-const EMPTY_GLYPH_BYTES = 38;
+const GLYPH_MAGIC = "BRRGLYF2";
+const EMPTY_GLYPH_BYTES = 46;
 const GLYPH_PIXELS_PER_STUD = 8;
 const GLYPH_SAMPLES_PER_PIXEL_SIDE = 4;
 

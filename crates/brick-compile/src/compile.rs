@@ -1,10 +1,10 @@
 use std::collections::HashSet;
 
+use brick_glyph::StudMeshes;
 use rustc_hash::FxHashSet;
 use serde_json::{json, Value};
 
 use crate::glb;
-use crate::glyph::StudMeshes;
 use crate::rolling::{read_printed_rolling, PartRolling, Roundness};
 use crate::wheelset::{wheelsets, WheelsetProfile};
 use brick_extract::technic::{self, TechnicPart, TechnicPrimitives};
@@ -304,6 +304,20 @@ pub fn stud_roundness<L: Library>(library: &L, stud_primitives: &[String]) -> Op
     Roundness::of_studs(&at(Lod::Standard), &at(Lod::Low))
 }
 
+pub fn compile_stud_meshes<L: Library>(
+    library: &L,
+    names: &[String],
+    allowlist: &[String],
+) -> Result<StudMeshes, CompileError> {
+    let options = CompileOptions {
+        unofficial_allowlist: allowlist.to_vec(),
+        ..CompileOptions::default()
+    };
+    StudMeshes::compile(names, |name| {
+        compile_part(library, name, &options).map(|part| part.mesh)
+    })
+}
+
 pub fn compile_part<L: Library>(
     library: &L,
     reference: &str,
@@ -383,7 +397,7 @@ pub fn compile_part<L: Library>(
         let mut primitives: Vec<String> = studs.iter().map(|stud| stud.primitive.clone()).collect();
         primitives.sort();
         primitives.dedup();
-        let meshes = StudMeshes::compile(library, &primitives, &options.unofficial_allowlist)?;
+        let meshes = compile_stud_meshes(library, &primitives, &options.unofficial_allowlist)?;
         let bounds = studs_only_mesh(&meshes, &mesh, &studs)
             .map_err(|reference| {
                 CompileError::Flatten(FlattenError::Unresolved {

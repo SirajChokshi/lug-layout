@@ -17,6 +17,7 @@ plugins = ["dep:lug-engine", "lug-engine/track-facts"]
 brick-connect.workspace = true
 brick-compile.workspace = true
 brick-extract.workspace = true
+brick-glyph.workspace = true
 brick-ldraw.workspace = true
 brick-math.workspace = true
 brick-outcome.workspace = true

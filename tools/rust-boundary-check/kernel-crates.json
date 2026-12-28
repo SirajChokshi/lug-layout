@@ -13,6 +13,7 @@
     "brick-compile",
     "brick-compile-cli",
     "brick-compile-wasm",
+    "brick-glyph",
     "brick-layout-wasm",
     "brick-outcome",
     "brick-pins",
