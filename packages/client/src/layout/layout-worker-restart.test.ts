@@ -1,11 +1,14 @@
 import {
   CLEAR_QUERY_WORDS,
   GroupTable,
+  LAYOUT_BATCH,
+  LAYOUT_EDIT,
   placementChoice,
   SECTION_ROUND,
   SETTLED_AT_ONCE,
   worldPlacements,
   type KernelClosureBegin,
+  type LayoutRequest,
 } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { DEFAULT_WORLD_DOCUMENT, worldShards } from "@brr/schema/world";
@@ -41,6 +44,7 @@ const NEW_SHAPE_SIZE = 7.3;
 const BASEPLATE = "ldraw:3811@2";
 const STROKE_STEPS = 8;
 const STROKE_STUDS = 48;
+const REPEATED_EDITS = 4000;
 const PUMP_FILE = "my-fuel-pump.ldr";
 const PUMP_AT = 100;
 const PUMP_BESIDE = 104;
@@ -528,4 +532,53 @@ it("gives up a placement search the replaced layout worker was running, so it is
     running: true,
     step: "stale",
   });
+}, 120_000);
+
+function editsIn(requests: ReadonlyArray<LayoutRequest>): number {
+  let edits = 0;
+  for (const request of requests) {
+    if (request.kind !== "batch") continue;
+    for (let at = 0; at < request.count;) {
+      const asking = request.words[at] === LAYOUT_BATCH.ask;
+      const head = asking ? 4 : 3;
+      if (!asking) edits++;
+      at += head + (request.words[at + head - 1] ?? 0);
+    }
+  }
+  return edits;
+}
+
+it("tells a replacement layout worker only what still stands after many edits", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires, true);
+  const { editor, container } = opened;
+  const link = container.get(LAYOUT_LINK);
+  const deck = await importedDeck(wires, editor);
+  await placedAt(wires, opened, BASEPLATE, 0, 0);
+  await placedAt(wires, opened, deck, 0, 0);
+  const [plate] = editor["placed"].models();
+  const owner = plate ? editor["searchIds"].get(plate.id) : undefined;
+  if (!plate || owner === undefined) throw new Error("the baseplate wasn't placed");
+  for (let k = 0; k < REPEATED_EDITS; k++) {
+    const words = link.editWords();
+    words.push(owner);
+    words.push(k);
+    link.edit(LAYOUT_EDIT.ownerTop);
+    link.roads({ op: "touch", minCellX: 0, minCellZ: 0, maxCellX: 1, maxCellZ: 1 });
+  }
+  await frames(wires, opened, 1);
+  const before = Array.from(editor.dump().placements.x);
+  const second = stopped(wires, 0);
+  await frames(wires, opened, 2);
+  const top = second.session?.["ownerTops"].get(owner);
+  const told = editsIn(second.sent);
+  editor["select"]([{ kind: "model", model: plate }]);
+  editor.moveSelectionBy(STUD_LDU, 0, 0);
+  await frames(wires, opened, 2);
+
+  expect({
+    top,
+    few: told < REPEATED_EDITS / 4,
+    moved: Array.from(editor.dump().placements.x, (x, k) => x - (before[k] ?? 0)),
+  }).toEqual({ top: REPEATED_EDITS - 1, few: true, moved: [STUD_LDU, STUD_LDU] });
 }, 120_000);
