@@ -1895,6 +1895,37 @@ const TRACK_PREVIEW_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
   "select-tool",
 ]);
 
+const SELECTION_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
+  "delete",
+  "select-all",
+  "select-next",
+  "select-previous",
+  "duplicate",
+  "copy",
+  "paste",
+  "group",
+  "ungroup",
+  "rotate",
+  "rotate-back",
+]);
+
+export function selectionCommandCanWait(
+  id: CommandId,
+  snapshot: EditorSnapshot,
+  play: PlaySnapshot,
+  showcase: boolean,
+  waiting: boolean,
+): boolean {
+  return (
+    waiting &&
+    SELECTION_COMMANDS.has(id) &&
+    !snapshot.readOnly &&
+    snapshot.status === "ready" &&
+    !showcase &&
+    !inPlay(play.status)
+  );
+}
+
 export function trackCommandCanWait(
   id: CommandId,
   snapshot: EditorSnapshot,
@@ -1998,8 +2029,9 @@ function followSelection(editor: IEditor, camera: IEditorCamera): void {
 }
 
 export function pickPlacement(editor: IEditor, camera: IEditorCamera, key: PlacementKey): void {
+  const waits = editor.inputWaiting();
   editor.selectPlacements([key]);
-  const box = editor.snapshot().selection?.box ?? editor.placementsBox([key]);
+  const box = (waits ? null : editor.snapshot().selection?.box) ?? editor.placementsBox([key]);
   if (box) camera.focus(box);
 }
 

@@ -231,6 +231,7 @@ export interface ITrainPlay {
   subscribe(listener: () => void): () => void;
   snapshot(): PlaySnapshot;
   start(): Promise<void>;
+  puttingDown(): boolean;
   stop(): void;
   drive(signedSpeedLduPerS: number): void;
   toggleRun(): void;
@@ -551,6 +552,8 @@ export class TrainPlay implements ITrainPlay {
   private lockNotice: string | null = null;
   private enteredView: CapturedView | null = null;
   private stopWaiting: (() => void) | null = null;
+  private putDownOwed = false;
+  private recheckReady: (() => void) | null = null;
   private linesKey = "";
   private linesRails: RailTrack | null = null;
   private lines: PlayRouteLines = { lines: [], points: 0 };
@@ -600,14 +603,27 @@ export class TrainPlay implements ITrainPlay {
     this.session++;
     this.enteredView ??= this.editorCamera.captureView();
     this.editorCamera.storeInstead(this.enteredView);
-    this.editor.chooseItem(null);
+    const session = this.session;
+    this.putDownOwed = true;
+    this.editor.afterInput(() => {
+      if (session !== this.session) return;
+      this.editor.chooseItem(null);
+      this.putDownOwed = false;
+      queueMicrotask(() => this.recheckReady?.());
+    });
     this.update({ ...this.kept(), status: "waiting" });
     await this.startWhenReady(this.session);
   }
 
+  puttingDown(): boolean {
+    return this.putDownOwed && this.state.status === "waiting";
+  }
+
   private editorReady(): boolean {
     const { status, studChecks } = this.editor.snapshot();
-    return status === "ready" && studChecks === 0 && !this.editor.layoutWaiting();
+    return (
+      status === "ready" && studChecks === 0 && !this.putDownOwed && !this.editor.layoutWaiting()
+    );
   }
 
   private startWhenReady(session: number): Promise<void> {
@@ -616,13 +632,16 @@ export class TrainPlay implements ITrainPlay {
       const ready = (): void => {
         if (!this.editorReady()) return;
         this.stopWaiting = null;
+        this.recheckReady = null;
         unsubscribe();
         unsubscribeWaiting();
         resolve(this.run(session));
       };
       const unsubscribe = this.editor.subscribe(ready);
       const unsubscribeWaiting = this.editor.subscribeLayoutWaiting(ready);
+      this.recheckReady = ready;
       this.stopWaiting = () => {
+        this.recheckReady = null;
         unsubscribe();
         unsubscribeWaiting();
         resolve();
