@@ -19,9 +19,11 @@ function siteWithAKinkInTheMiddle(): ExtensionSite {
     get kit(): never {
       return unused();
     },
+    graphSettling: false,
     endPoses: () => ends,
     joinTargets: unused,
     endMayJoin: (end) => !KINKED.has(end),
+    endStands: unused,
     joinedEnd: unused,
     closure: unused,
     crosses: unused,
@@ -73,9 +75,11 @@ function descentSite() {
       right: move(ZETA16_ORDER - 1),
       arc: unused,
     },
+    graphSettling: false,
     endPoses: () => ends,
     joinTargets: () => [],
     endMayJoin: () => true,
+    endStands: unused,
     joinedEnd: () => null,
     closure: unused,
     crosses: () => null,

@@ -23196,6 +23196,60 @@ it("shows the way round a wall while the pointer holds still at the end of a str
   expect(atOnce).toEqual({ closure: "exact", pieces: 25, blocked: null });
 }, 180_000);
 
+it("lays nothing more on the next press once a gap is closed, though the layout worker answers later", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend } = started;
+    editor.chooseItem(TRACK_ITEM_ID);
+    editor.setTrackBuildPiers(false);
+    for (const side of [-1, 1]) {
+      dragTrack(editor, backend, [side * 16 * STUD, 0], [side * 48 * STUD, 0]);
+      await workerAnswers(started);
+      editor.dropTrackEnd();
+    }
+    await vi.waitFor(async () => {
+      await workerAnswers(started);
+      expect(editor.snapshot().track?.loops?.closures).not.toHaveLength(0);
+    });
+    backend.aim(-16 * STUD, 0);
+    editor.pointerMove(0, 0);
+    const laid: Array<number | undefined> = [];
+    for (let press = 0; press < 3; press++) {
+      editor.extendTrack(null, 0);
+      await workerAnswers(started);
+      laid.push(editor.snapshot().track?.pieces);
+    }
+    return { laid };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({ laid: [6, 6, 7] });
+}, 120_000);
+
+it("re-arms the end an undone piece grew from though the undo comes before the layout worker's answer, so the next key lays on", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend } = started;
+    editor.chooseItem(TRACK_ITEM_ID);
+    editor.setTrackBuildPiers(false);
+    await workerAnswers(started);
+    dragTrack(editor, backend, [-16 * STUD, 40 * STUD], [16 * STUD, 40 * STUD]);
+    await workerAnswers(started);
+    dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+    await workerAnswers(started);
+    editor.extendTrack("straight", 0);
+    await workerAnswers(started);
+    editor.extendTrack("straight", 0);
+    editor.undo(0);
+    await workerAnswers(started);
+    const armed = armedEnd(editor);
+    editor.extendTrack("left", 0);
+    await workerAnswers(started);
+    return { armed, laid: editor.dump().laidTrack.length, last: lastLaidStuds(editor) };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toMatchObject({ armed: { continuing: true }, laid: 6 });
+}, 120_000);
+
 it("takes a figure out of a builder's own file through a layout worker that answers over a message channel: the take-out waits for the worker's answers, then stands the figure and the rest where the file stood as one undo step", async () => {
   const { editor, backend, posted, placeAt } = await editorAnsweredByMessage();
   const item = await importUserFile(editor, MY_SHED_AND_FIGURE, myShedAndFigure());
