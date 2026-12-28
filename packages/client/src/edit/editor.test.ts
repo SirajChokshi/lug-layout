@@ -65068,6 +65068,119 @@ it("sets a train on raised track and on a ramp where it fits, drawn on their rai
   for (const rise of lifted) expect(rise).toBeCloseTo(RAISED_LDU, 9);
 }, 300_000);
 
+it("nudges and turns a whole ramped loop with the train standing on its ramp, whether or not that train is selected too", async () => {
+  const { editor, backend, catalog } = await rampedLoop(new InThreadSim());
+  await loadCatalogItem(catalog, OVERHANGING_LOCOMOTIVE);
+  const onRamp = await settledPlacer(editor, backend)(
+    OVERHANGING_LOCOMOTIVE,
+    RAMP_MIDDLE_LDU,
+    -LOOP_RADIUS_LDU,
+  );
+  editor.chooseItem(null);
+  const stood = standingPoses(backend);
+  const moveWhole = () => {
+    const picked = editor.snapshot().selection?.tally.trains;
+    editor.moveSelectionBy(STUD, 0, 0);
+    const nudge = editor.snapshot().selectionRefusal;
+    const offCourse = Math.max(
+      ...standingPoses(backend).map(([x = NaN, y = NaN, z = NaN], i) => {
+        const [fromX = NaN, fromY = NaN, fromZ = NaN] = stood[i] ?? [];
+        return Math.hypot(x - fromX - STUD, y - fromY, z - fromZ);
+      }),
+    );
+    editor.undo(0);
+    editor.rotate(0);
+    const turn = editor.snapshot().selectionRefusal;
+    const standing = trainsOf(editor);
+    editor.undo(0);
+    return { picked, nudge, carried: offCourse < SHIFT_SLACK_LDU, turn, standing };
+  };
+  boxSelect(editor, backend, [-3500, -3500], [3500, 3500]);
+  const withTheTrain = moveWhole();
+  toggleAt(editor, backend, [RAMP_MIDDLE_LDU, -LOOP_RADIUS_LDU]);
+  const withoutIt = moveWhole();
+
+  const moved = {
+    nudge: null,
+    carried: true,
+    turn: null,
+    standing: [[OVERHANGING_LOCOMOTIVE, true]],
+  };
+  expect(onRamp.reason).toBeNull();
+  expect(withTheTrain).toEqual({ picked: 1, ...moved });
+  expect(withoutIt).toEqual({ picked: 0, ...moved });
+}, 300_000);
+
+const BRIDGE_X_LDU = 80 * STUD;
+const BRIDGE_HALF_LDU = 32 * STUD;
+const SLID_X_LDU = -23 * STUD;
+
+it("refuses to move a bridge onto a train where it stands now, never where it stood before it was slid along, deleted, or put back by undo", async () => {
+  const { editor, backend, catalog } = await startEditor(
+    [OVERHANGING_LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    },
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-40 * STUD, 0], [40 * STUD, 0]);
+  editor.raiseTrack(RAMP_CLIMB_PLATES);
+  await piersReady(editor, catalog, [
+    studPierTitle(RAMP_CLIMB_PLATES),
+    flatPierTitle(RAMP_CLIMB_PLATES),
+  ]);
+  await layRaised(
+    editor,
+    backend,
+    [BRIDGE_X_LDU, -BRIDGE_HALF_LDU],
+    [BRIDGE_X_LDU, BRIDGE_HALF_LDU],
+  );
+  editor.raiseTrack(-RAMP_CLIMB_PLATES);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, OVERHANGING_LOCOMOTIVE);
+  const bridgeTo = (x: number) => {
+    boxSelect(
+      editor,
+      backend,
+      [BRIDGE_X_LDU - 10 * STUD, -BRIDGE_HALF_LDU - 10 * STUD],
+      [BRIDGE_X_LDU + 10 * STUD, BRIDGE_HALF_LDU + 10 * STUD],
+    );
+    const depth = editor.snapshot().history.undoDepth;
+    editor.moveSelectionBy(x - BRIDGE_X_LDU, 0, 0);
+    const moved = editor.snapshot().history.undoDepth > depth;
+    if (moved) editor.undo(0);
+    return moved ? "moved" : "refused";
+  };
+  const seen = () => ({ start: bridgeTo(0), slid: bridgeTo(SLID_X_LDU) });
+  const noTrain = seen();
+  await settledPlacer(editor, backend)(OVERHANGING_LOCOMOTIVE, 0, 0);
+  editor.chooseItem(null);
+  const placed = seen();
+  dragTrain(editor, backend, { x: 0, z: 0 }, { x: SLID_X_LDU, z: 0 }, "drop");
+  const slid = seen();
+  editor.undo(0);
+  const slideUndone = seen();
+  selectAt(editor, backend, 0, 0);
+  editor.deleteSelection(0);
+  const deleted = seen();
+  editor.undo(0);
+  const deleteUndone = seen();
+
+  expect({ noTrain, placed, slid, slideUndone, deleted, deleteUndone }).toEqual({
+    noTrain: { start: "moved", slid: "moved" },
+    placed: { start: "refused", slid: "moved" },
+    slid: { start: "moved", slid: "refused" },
+    slideUndone: { start: "refused", slid: "moved" },
+    deleted: { start: "moved", slid: "moved" },
+    deleteUndone: { start: "refused", slid: "moved" },
+  });
+  expect(trainsOf(editor)).toEqual([[OVERHANGING_LOCOMOTIVE, true]]);
+}, 240_000);
+
 const crossingFacts = decodedOrThrow(
   decode(LevelCrossingFacts, crossingJson),
   "level-crossing.json",
