@@ -46,9 +46,9 @@ function pass(ms: number): void {
 }
 
 function shownTexts(): ReadonlyArray<string> {
-  return screen
-    .queryAllByRole("status")
-    .map((toast) => toast.querySelector("p")?.textContent ?? "");
+  return [...document.querySelectorAll('.toast[data-tone="note"] p')].map(
+    ({ textContent }) => textContent ?? "",
+  );
 }
 
 it("leaves a note alone after its 8 seconds while the pointer rests on its Dismiss button, the one part of a note the pointer can't pass through, and gives it a fresh 8 seconds once the pointer leaves", () => {
