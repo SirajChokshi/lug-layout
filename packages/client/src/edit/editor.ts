@@ -1843,7 +1843,7 @@ export interface IEditor extends IBomSource, ISheetDownloadSource, IWorldFiles {
   surfaceAt(ndcX: number, ndcY: number, out: Float64Array): boolean;
   surfaceAtPointer(out: Float64Array): boolean;
   aimKeyboard(step: KeyboardStep): void;
-  commitKeyboard(eventTimeMs: number): void;
+  commitKeyboard(eventTimeMs: number, aimPasteOffLayout?: () => void): void;
   releaseKeyboard(): void;
   selectNext(step: 1 | -1): void;
   holdPointer(pressed: boolean): void;
@@ -1852,6 +1852,7 @@ export interface IEditor extends IBomSource, ISheetDownloadSource, IWorldFiles {
   adjustTouchPlacement(dx: number, dz: number): void;
   confirmTouchPlacement(eventTimeMs: number): TouchPlacementResult;
   clearTouchPlacement(touch?: boolean): void;
+  handTouchToKeyboard(): void;
   touchPlacementPending(): boolean;
   endTouchFill(ndcX: number, ndcY: number, eventTimeMs: number): boolean;
   savePointerView(): (run: () => void) => void;
@@ -1893,7 +1894,8 @@ export interface IEditor extends IBomSource, ISheetDownloadSource, IWorldFiles {
   copySelection(): void;
   dismissSelectionNotes(): void;
   placeMoreLikeSelection(eventTimeMs: number): void;
-  pasteClipboard(): void;
+  pasteClipboard(aimOffLayout?: () => void): void;
+  afterWaitingPaste(run: () => void, drops: boolean): boolean;
   groupSelection(eventTimeMs: number): void;
   ungroupSelection(eventTimeMs: number): void;
   labelSelection(patch: SelectionLabelPatch, eventTimeMs: number): void;
@@ -15147,7 +15149,11 @@ export class Editor implements IEditor, IEditedWorld {
       this.liveActionInput = previousLive;
       const result = this.saveActionInput();
       const merged = this.saveActionInput(result);
-      if (viewMoved || !this.sameActionCursor(live, input)) {
+      const cursorChanged =
+        (live.keyboardCursor !== null || !live.hovering) &&
+        live.keyboardCursor === installed.keyboardCursor &&
+        result.keyboardCursor !== installed.keyboardCursor;
+      if (!cursorChanged && (viewMoved || !this.sameActionCursor(live, input))) {
         for (const field of ACTION_CURSOR_FIELDS) copyActionField(merged, live, field);
         for (const field of ACTION_CURSOR_ARRAYS) merged[field].set(live[field]);
       }
@@ -18520,18 +18526,34 @@ export class Editor implements IEditor, IEditedWorld {
     this.showGuides();
   }
 
-  commitKeyboard(eventTimeMs: number): void {
+  commitKeyboard(eventTimeMs: number, aimPasteOffLayout?: () => void): void {
     const intent = this.clickIntent ?? this.newClickIntent();
     this.withClickIntent(intent, () => {
       this.settleEdit(() => {
         const cell = this.state.keyboardCursor;
-        if (cell === null) return;
+        const gesture = this.gesture;
+        if (aimPasteOffLayout !== undefined && gesture?.kind !== "paste") return;
+        if (cell === null) {
+          if (gesture?.kind !== "paste") return;
+          if (this.hovering) {
+            this.withClickIntent(intent, () =>
+              this.clickAt(this.pointerNdcX, this.pointerNdcY, eventTimeMs),
+            );
+          } else aimPasteOffLayout?.();
+          return;
+        }
+        const shown = this.shownEdits;
         this.withClickIntent(intent, () => {
-          this.clickWith(
-            () => this.cellHit(cell.x, cell.z),
-            () => this.pickBelow(cell.x, cell.z),
-            eventTimeMs,
-          );
+          try {
+            this.clickWith(
+              () => this.cellHit(cell.x, cell.z),
+              () => this.pickBelow(cell.x, cell.z),
+              eventTimeMs,
+            );
+          } catch (error) {
+            this.keepGestureForRetry(error, gesture, shown);
+            throw error;
+          }
         });
       });
     });
@@ -19915,6 +19937,14 @@ export class Editor implements IEditor, IEditedWorld {
       this.pinDrop !== null ||
       this.queuedEdits.some((run) => this.touchDeferredClicks.has(run))
     );
+  }
+
+  handTouchToKeyboard(): void {
+    const aim = this.touchAim;
+    if (aim === null) return;
+    this.touchAim = null;
+    const cell = { x: nearestStud(aim.hitX), z: nearestStud(aim.hitZ) };
+    this.aimKeyboard({ kind: "keyboard-step", cell, dx: 0, dz: 0 });
   }
 
   clearTouchPlacement(touch = false): void {
@@ -28522,20 +28552,45 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  pasteClipboard(): void {
+  pasteClipboard(aimOffLayout?: () => void): void {
     if (this.copied) this.forgetPick();
     this.settleEdit(() => {
       const copied = this.copied;
       if (!copied) return;
+      const hold = (): void => {
+        if (this.gesture !== null) return;
+        this.holdCopied(copied, null);
+        const aimed = this.liveActionInput?.hovering ?? this.hovering;
+        if (this.gesture !== null && !aimed) aimOffLayout?.();
+      };
       if (this.clickQueued()) {
         const input = this.replayingInput ?? this.saveActionInput();
-        this.afterQueuedClick.push(() =>
-          this.withActionInput(input, () => this.holdCopied(copied, null)),
-        );
+        this.waitingPaste = () => this.withActionInput(input, hold);
+        this.afterQueuedClick.push(this.waitingPaste);
         return;
       }
-      this.holdCopied(copied, null);
+      hold();
     });
+  }
+
+  private waitingPaste: (() => void) | null = null;
+
+  afterWaitingPaste(run: () => void, drops: boolean): boolean {
+    const waiting = this.waitingPaste;
+    if (waiting === null || !this.afterQueuedClick.includes(waiting)) return false;
+    const intent = drops ? (this.clickIntent ?? this.newClickIntent()) : null;
+    if (intent !== null) intent.placement = true;
+    const input = this.saveActionInput();
+    input.clickIntent = intent;
+    const next = (): void => {
+      const behind = this.inputBehindClick(input);
+      behind.keyboardCursor = this.state.keyboardCursor;
+      if (!intent?.cancelled) this.withActionInput(behind, () => this.settleEdit(run));
+    };
+    this.actionInputs.set(next, input);
+    this.waitingPaste = next;
+    this.afterQueuedClick.push(next);
+    return true;
   }
 
   async holdKit(

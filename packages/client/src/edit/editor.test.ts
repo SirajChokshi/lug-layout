@@ -23948,6 +23948,243 @@ it("turns a pasted table and its track once for each press of R, though the layo
   });
 }, 120_000);
 
+it("turns, copies, pastes, moves and drops a pair of the user's bricks from the keyboard alone, though the layout worker answers later: R, Ctrl+C and Ctrl+V pressed at once show the turned copy at a cursor in the view, the arrows walk it, and Enter drops both there", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, container, placeAt } = started;
+    const input = container.get(INPUT_CONTROLLER);
+    const brick = await importUserFile(
+      editor,
+      "my-brick.ldr",
+      usersBricks("my-brick.ldr", ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    );
+    await placeAt(brick, -30 * STUD, 0);
+    await placeAt(brick, -20 * STUD, 0);
+    editor.chooseItem(null);
+    editor.pointerLeave();
+    editor.selectAll();
+    await workerAnswers(started);
+    pressKey(input, "R");
+    pressKey(input, "c", LAYOUT_FOCUS, { ctrlKey: true });
+    pressKey(input, "v", LAYOUT_FOCUS, { ctrlKey: true });
+    const pasted = await workerAnswers(started);
+    const shown = editor.snapshot().keyboardCursor;
+    const hints = toolHints(editor.snapshot()).hints.map(({ text }) => text);
+    pressKey(input, "ArrowRight");
+    pressKey(input, "ArrowDown", LAYOUT_FOCUS, { shiftKey: true });
+    await workerAnswers(started);
+    pressKey(input, "Enter");
+    const dropped = await workerAnswers(started);
+    const held = editor.snapshot().gesture;
+    return { brick, pasted, shown, hints, dropped, poses: posesOf(editor), held };
+  });
+  const { brick, shown } = atOnce;
+  if (shown === null) throw new Error("the paste showed no cursor");
+  const x = shown.x + STUD;
+  const z = shown.z + 8 * STUD;
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    brick,
+    pasted: true,
+    shown,
+    hints: ["drop here", "move", "rotate", "cancel"],
+    dropped: true,
+    poses: [
+      `${brick} ${-25 * STUD},${-5 * STUD} y0`,
+      `${brick} ${-25 * STUD},${5 * STUD} y0`,
+      `${brick} ${x},${z - 5 * STUD} y0`,
+      `${brick} ${x},${z + 5 * STUD} y0`,
+    ],
+    held: null,
+  });
+}, 120_000);
+
+it("moves and drops a pasted copy by an arrow and Enter pressed while the turn, copy and paste before them still wait for the layout worker: the copy is shown a stud over, and Enter drops it there", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, container, placeAt } = started;
+    const input = container.get(INPUT_CONTROLLER);
+    const brick = await importUserFile(
+      editor,
+      "my-brick.ldr",
+      usersBricks("my-brick.ldr", ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    );
+    await placeAt(brick, -30 * STUD, 0);
+    await placeAt(brick, -20 * STUD, 0);
+    editor.chooseItem(null);
+    editor.pointerLeave();
+    editor.selectAll();
+    await workerAnswers(started);
+    const target = container.get(EDITOR_CAMERA).target();
+    const turnAndPasteAStudOver = () => {
+      pressKey(input, "R");
+      pressKey(input, "c", LAYOUT_FOCUS, { ctrlKey: true });
+      pressKey(input, "v", LAYOUT_FOCUS, { ctrlKey: true });
+      pressKey(input, "ArrowRight");
+    };
+    turnAndPasteAStudOver();
+    await workerAnswers(started);
+    const shown = { cursor: editor.snapshot().keyboardCursor, ghost: [...backend.ghostPose] };
+    editor.cancelGesture();
+    await workerAnswers(started);
+    turnAndPasteAStudOver();
+    pressKey(input, "Enter");
+    const dropped = await workerAnswers(started);
+    const held = editor.snapshot().gesture;
+    const [fromX = 0, fromZ = 0] = [target.x, target.z].map((at) => Math.round(at / STUD) * STUD);
+    return { brick, fromX, fromZ, shown, dropped, poses: posesOf(editor), held };
+  });
+  const { brick, fromX, fromZ: z } = atOnce;
+  const x = fromX + STUD;
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    brick,
+    fromX,
+    fromZ: z,
+    shown: { cursor: { x, z }, ghost: [x, 0, z + 5 * STUD, 1] },
+    dropped: true,
+    poses: [
+      `${brick} ${-20 * STUD},0 y0`,
+      `${brick} ${-30 * STUD},0 y0`,
+      `${brick} ${x - 5 * STUD},${z} y0`,
+      `${brick} ${x + 5 * STUD},${z} y0`,
+    ],
+    held: null,
+  });
+}, 120_000);
+
+async function copiedBricksByKeyboard(started: AnsweringEditor, count: number) {
+  const { editor, container, placeAt } = started;
+  const input = container.get(INPUT_CONTROLLER);
+  const brick = await importUserFile(
+    editor,
+    "my-brick.ldr",
+    usersBricks("my-brick.ldr", ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  for (let i = 0; i < count; i++) await placeAt(brick, (-30 + 10 * i) * STUD, 0);
+  editor.pointerLeave();
+  editor.selectAll();
+  await workerAnswers(started);
+  pressKey(input, "c", LAYOUT_FOCUS, { ctrlKey: true });
+  await workerAnswers(started);
+  const paste = () => pressKey(input, "v", LAYOUT_FOCUS, { ctrlKey: true });
+  return { input, brick, paste };
+}
+
+it("leaves a copy held later without a keyboard cursor after a Ctrl+V that waited behind a tool change and so pasted nothing", async () => {
+  const started = await editorAnsweredByMessage();
+  const { editor } = started;
+  const { input, paste } = await copiedBricksByKeyboard(started, 1);
+  pressKey(input, "R");
+  input.run("measure", 0);
+  const pasted = paste();
+  await workerAnswers(started);
+  const mode = editor.snapshot().mode;
+  input.run("select-tool", 0);
+  await workerAnswers(started);
+  editor.pasteClipboard();
+  await workerAnswers(started);
+  const { gesture, keyboardCursor } = editor.snapshot();
+
+  expect({ pasted, mode, gesture: gesture?.kind, keyboardCursor }).toEqual({
+    pasted: "editor",
+    mode: "measure",
+    gesture: "paste",
+    keyboardCursor: null,
+  });
+}, 120_000);
+
+it("shows the next keyboard paste at the cursor again after a paste was cancelled while it and the keys around it waited for the layout worker", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor } = started;
+    const { input, paste } = await copiedBricksByKeyboard(started, 1);
+    const pastedAgain = async () => {
+      await workerAnswers(started);
+      const left = editor.snapshot().hover;
+      paste();
+      await workerAnswers(started);
+      return { left, cursor: editor.snapshot().keyboardCursor };
+    };
+    pressKey(input, "R");
+    paste();
+    pressKey(input, "z", LAYOUT_FOCUS, { ctrlKey: true });
+    const undone = await pastedAgain();
+    pressKey(input, "ArrowRight");
+    pressKey(input, "Enter");
+    pressKey(input, "ArrowRight");
+    pressKey(input, "Escape");
+    const escaped = await pastedAgain();
+    return { undone, escaped };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    undone: { left: null, cursor: { x: 0, z: 8 * STUD } },
+    escaped: { left: null, cursor: { x: 0, z: 8 * STUD } },
+  });
+}, 120_000);
+
+it("keeps the dropped copies selected when Enter is pressed twice while the drop waits for the layout worker", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor } = started;
+    const { input, paste } = await copiedBricksByKeyboard(started, 2);
+    paste();
+    await workerAnswers(started);
+    pressKey(input, "ArrowRight");
+    pressKey(input, "Enter");
+    pressKey(input, "Enter");
+    await workerAnswers(started);
+    const { placements, selection } = editor.snapshot();
+    return { placements, selected: selection?.members.length ?? 0 };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({ placements: 4, selected: 2 });
+}, 120_000);
+
+it("drops a pasted copy previewed by touch where the touch controls moved it when Enter is pressed, and hands the next one to the keyboard cursor where it is shown on an arrow", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend } = started;
+    const { input, brick } = await copiedBricksByKeyboard(started, 1);
+    input.run("paste", 0);
+    await workerAnswers(started);
+    backend.aim(10 * STUD, 10 * STUD);
+    const touch = { ...tablePointer(0), touch: true };
+    input.pointerDown(touch);
+    input.pointerUp(touch, false);
+    input.adjustTouchPlacement("right");
+    pressKey(input, "Enter");
+    await workerAnswers(started);
+    const dropped = { poses: posesOf(editor), touch: input.snapshot().touchPlacement };
+    input.run("paste", 0);
+    await workerAnswers(started);
+    backend.aim(20 * STUD, 10 * STUD);
+    input.pointerDown(touch);
+    input.pointerUp(touch, false);
+    input.adjustTouchPlacement("right");
+    pressKey(input, "ArrowRight");
+    await workerAnswers(started);
+    return {
+      brick,
+      dropped,
+      touch: input.snapshot().touchPlacement,
+      cursor: editor.snapshot().keyboardCursor,
+    };
+  });
+  const { brick } = atOnce;
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    brick,
+    dropped: {
+      poses: [`${brick} ${-30 * STUD},0 y0`, `${brick} ${11 * STUD},${10 * STUD} y0`],
+      touch: null,
+    },
+    touch: null,
+    cursor: { x: 21 * STUD, z: 10 * STUD },
+  });
+}, 120_000);
+
 it("places a piece where it was clicked though the pointer moved on before the layout worker answered, and lets go of it afterwards", async () => {
   const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
     const { editor, backend } = started;
@@ -48519,6 +48756,38 @@ describe("a paste or a move of a user's file onto laid track whose straight's sh
     editor.click(0, 0, 0);
     return { editor, file, gate, before, state };
   };
+
+  it("moves and drops a second paste by an arrow and Enter pressed while it waits behind a paste at its join for that shape", async () => {
+    const { editor, backend, container, file, gate } = await sidingBesideWithheldRun(
+      ARCH_SIDING,
+      archSidingFile(),
+    );
+    const input = container.get(INPUT_CONTROLLER);
+    await placer(editor, backend)(file, 0, FAR_Z);
+    const before = groupOutcome(editor);
+    selectAt(editor, backend, 0, FAR_Z);
+    editor.copySelection();
+    editor.pasteClipboard();
+    backend.aim(STUD, STUD);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    backend.aim(0, -FAR_Z);
+    editor.pointerMove(0, 0);
+    pressKey(input, "v", LAYOUT_FOCUS, { ctrlKey: true });
+    pressKey(input, "ArrowRight");
+    pressKey(input, "ArrowRight");
+    pressKey(input, "Enter");
+    const meanwhile = groupOutcome(editor).poses;
+    gate.open();
+    await vi.waitFor(() => expect(groupOutcome(editor).undoDepth).toBe(before.undoDepth + 2), {
+      timeout: SHAPE_ARRIVES_MS,
+    });
+
+    expect({ meanwhile, poses: groupOutcome(editor).poses }).toEqual({
+      meanwhile: before.poses,
+      poses: [...before.poses, sidingAtJoin(file), `${file} ${STUD} ${-FAR_Z} 0 0`].toSorted(),
+    });
+  }, 120_000);
 
   it("lands a paste waiting at its join for that shape first, then the library pick and click or the second paste and click made behind it, once the shape arrives", async () => {
     for (const behind of ["pick", "paste"] as const) {

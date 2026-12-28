@@ -18,6 +18,7 @@ import {
   commandSpec,
   drivesHeldPart,
   holdsPart,
+  holdsPaste,
   isPlayCommand,
   isShellCommand,
   isShowcaseCommand,
@@ -167,6 +168,12 @@ const LEFT_BUTTON = 0;
 const MIDDLE_BUTTON = 1;
 const RIGHT_BUTTON = 2;
 
+const WAITS_BEHIND_QUEUED_EDITS: ReadonlySet<CommandId> = new Set<CommandId>([
+  "undo",
+  "redo",
+  "paste",
+]);
+
 const WORLD_SWITCH_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
   "new-world",
   "open-world",
@@ -244,6 +251,7 @@ export class InputController implements IInputController {
   private drag: Drag | null = null;
   private altDown = false;
   private keyboardPick = false;
+  private pasteWaits = false;
   private holdSerial = -1;
   private lastNdcX = 0;
   private lastNdcY = 0;
@@ -276,7 +284,10 @@ export class InputController implements IInputController {
     editor.subscribe(() => this.showCursors());
     showcase.subscribe(() => this.showCursors());
     play.subscribe(() => this.showCursors());
-    editor.onWorldClosed(() => this.publish({ selectingSeveral: false }));
+    editor.onWorldClosed(() => {
+      this.pasteWaits = false;
+      this.publish({ selectingSeveral: false });
+    });
   }
 
   setSelectingSeveral(on: boolean): void {
@@ -499,20 +510,27 @@ export class InputController implements IInputController {
       });
       return "editor";
     }
+    const candidates = commandsForKey(press, typing, untouched);
+    if (
+      candidates.some(({ id }) => id.startsWith("cursor-")) &&
+      this.deferBehindPaste(press, typing, untouched, match)
+    ) {
+      return "editor";
+    }
     const blocked = commandBlocker(
       match.id,
       this.editor.snapshot(),
       this.play.snapshot(),
       this.viewing(),
     );
-    const deferHistory =
+    const waitsItsTurn =
       blocked?.status === "no-change" &&
-      (match.id === "undo" || match.id === "redo") &&
+      WAITS_BEHIND_QUEUED_EDITS.has(match.id) &&
       this.editor.queuedEditsWaiting?.() === true;
-    const shared = commandsForKey(press, typing, untouched).length > 1;
+    const shared = candidates.length > 1;
     const deferTrack =
       blocked !== null ? this.keyEnabled(match.id) : shared && this.defersTrackCommand(match.id);
-    const block = deferHistory || deferTrack ? null : blocked;
+    const block = waitsItsTurn || deferTrack ? null : blocked;
     if (block !== null) {
       if (!press.repeat) reportBlockedCommand(this.outcomes, match.id, block);
       return panKey || this.claims(focus, key, spec) ? "editor" : "native";
@@ -550,15 +568,52 @@ export class InputController implements IInputController {
     } else if (!(match.id === "draw-track" && this.editor.snapshot().mode === "track")) {
       this.runMatch(match, press.timeStampMs);
     }
-    if (
-      drivesHeldPart(match.id) &&
-      focus.kind === "control" &&
-      !focus.inDialog &&
-      (holdsPart(this.editor.snapshot()) || this.editor.snapshot().mode === "track")
-    ) {
-      return "editor-layout";
+    if (focus.kind === "control" && !focus.inDialog) {
+      if (match.id === "paste") return "editor-layout";
+      const snapshot = this.editor.snapshot();
+      if (
+        drivesHeldPart(match.id) &&
+        (holdsPart(snapshot) || holdsPaste(snapshot) || snapshot.mode === "track")
+      ) {
+        return "editor-layout";
+      }
     }
     return "editor";
+  }
+
+  private deferBehindPaste(
+    press: KeyPress,
+    typing: boolean,
+    untouched: boolean,
+    match: CommandMatch,
+  ): boolean {
+    const drops = press.key === ENTER;
+    let resolved: CommandMatch | null = null;
+    let runs = false;
+    let dropsPaste = false;
+    const run = (): void => {
+      if (resolved === null) {
+        resolved = commandForKey(press, typing, (id) => this.enabled(id), untouched) ?? match;
+        runs = this.enabled(resolved.id);
+        dropsPaste = resolved.id === "cursor-commit" && holdsPaste(this.editor.snapshot());
+      }
+      if (!runs) return;
+      if (dropsPaste) this.dropPaste(press.timeStampMs);
+      else this.runMatchNow(resolved, press.timeStampMs);
+    };
+    if (this.pasteWaits && this.editor.queuedEditsWaiting?.() !== true) this.pasteWaits = false;
+    if (this.pasteWaits) {
+      this.editor.inOrder(
+        () => {
+          if (resolved === null && this.editor.afterWaitingPaste(run, drops)) return;
+          run();
+        },
+        false,
+        drops ? "click" : undefined,
+      );
+      return true;
+    }
+    return this.editor.afterWaitingPaste(run, drops);
   }
 
   private editorTakes(focus: KeyFocus, key: string): boolean {
@@ -639,6 +694,35 @@ export class InputController implements IInputController {
         return;
       }
     }
+    if (
+      this.state.touchPlacement === "preview" &&
+      match.id.startsWith("cursor-") &&
+      holdsPaste(this.editor.snapshot())
+    ) {
+      if (match.id === "cursor-commit") {
+        this.confirmTouchPlacement(eventTimeMs);
+        return;
+      }
+      this.editor.inOrder(() => {
+        if (this.touchCommit !== null) return;
+        this.editor.dismissSelectionNotes();
+        this.editor.handTouchToKeyboard();
+        this.publish({ touchPlacement: null });
+      });
+      return;
+    }
+    if (match.id === "cursor-commit" && holdsPaste(this.editor.snapshot())) {
+      this.editor.inOrder(() => this.dropPaste(eventTimeMs), false, "click");
+      return;
+    }
+    if (match.id === "paste") {
+      this.pasteWaits = true;
+      this.editor.inOrder(() => {
+        this.pasteWaits = false;
+        this.runMatchNow(match, eventTimeMs);
+      });
+      return;
+    }
     const command = placementCommand(match.id, this.editor.snapshot());
     if (command === undefined) {
       this.editor.inOrder(
@@ -648,6 +732,11 @@ export class InputController implements IInputController {
       return;
     }
     this.editor.inOrder(() => this.runMatchNow(match, eventTimeMs), false, command);
+  }
+
+  private dropPaste(eventTimeMs: number): void {
+    this.editor.dismissSelectionNotes();
+    this.editor.commitKeyboard(eventTimeMs, () => showKeyboardCursor(this.editor, this.camera));
   }
 
   private runMatchNow(match: CommandMatch, eventTimeMs: number): void {
