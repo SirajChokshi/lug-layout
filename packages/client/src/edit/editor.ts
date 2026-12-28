@@ -2057,6 +2057,7 @@ function withLaterCopies(
   models: ReadonlyArray<PlacedModel>,
   catalog: ReadonlyArray<CatalogItemView>,
   fresh: Placeable | null,
+  parts: ReadonlyArray<PartAsset>,
 ): ModuleUpdateView {
   const known = (id: string) =>
     id === standing.item || standing.earlier.includes(id) || standing.declined.includes(id);
@@ -2095,7 +2096,7 @@ function withLaterCopies(
       declined.push(id);
       continue;
     }
-    if (sameAsFile(credit, fresh.credit) || sameBuildAs(placeable, fresh)) later.push(id);
+    if (sameAsFile(credit, fresh.credit) || sameBuildAs(placeable, fresh, parts)) later.push(id);
     else declined.push(id);
   }
   if (later.length === 0 && declined.length === 0) return standing;
@@ -8076,7 +8077,12 @@ export class Editor implements IEditor, IEditedWorld {
       .map(({ placeable }) => placeable)
       .filter((placeable) => wholeImport(placeable.id));
     const order = this.state.catalog;
-    return moduleUpdatedBy(fresh, earlier, (id) => order.findIndex((entry) => entry.id === id));
+    return moduleUpdatedBy(
+      fresh,
+      earlier,
+      (id) => order.findIndex((entry) => entry.id === id),
+      this.catalog.parts(),
+    );
   }
 
   private olderCopies(earlier: ReadonlyArray<string>): ReadonlyArray<PlacedModel> {
@@ -8129,7 +8135,9 @@ export class Editor implements IEditor, IEditedWorld {
     const freshRef = standing === null ? null : this.catalog.itemRefId(standing.item);
     const fresh = freshRef === null ? null : (this.catalog.placeables()[freshRef] ?? null);
     this.shownModuleUpdate = moduleUpdateNow(
-      standing === null ? null : withLaterCopies(standing, this.placed.models(), catalog, fresh),
+      standing === null
+        ? null
+        : withLaterCopies(standing, this.placed.models(), catalog, fresh, this.catalog.parts()),
       this.shownPlacedModels,
     );
   }
