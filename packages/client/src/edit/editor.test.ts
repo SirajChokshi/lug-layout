@@ -1549,10 +1549,48 @@ it("says the editor stopped and to reload on the first frame after the layout en
   await frame();
 
   const { title, detail } = toolHints(editor.snapshot());
-  expect({ status: editor.snapshot().status, title, detail }).toEqual({
+  const { status, readOnly } = editor.snapshot();
+  expect({ status, readOnly, title, detail }).toEqual({
     status: "stopped",
+    readOnly: true,
     title: "The editor stopped: reload the page to reopen the world from its last save",
     detail: "Error: the layout engine stopped",
+  });
+}, 120_000);
+
+it("takes no edits once it has stopped: the held tool is put down, and neither a pick from the library nor a drag over the frozen picture changes the world", async () => {
+  const { editor, backend, container, frame } = await startEditor([PLACEABLE_SET]);
+  const drawRun = (zLdu: number) => {
+    editor.chooseItem(TRACK_ITEM_ID);
+    backend.aim(-400, zLdu);
+    editor.dragStart(0, 0);
+    for (let step = 1; step <= DRAG_STEPS; step++) {
+      backend.aim(-400 + (800 * step) / DRAG_STEPS, zLdu);
+      editor.dragMove(0, 0);
+    }
+    editor.dragEnd(0, 0, 0);
+  };
+  const seen = () => ({
+    mode: editor.snapshot().mode,
+    held: editor.snapshot().activeItem,
+    readOnly: editor.snapshot().readOnly,
+    trackEnds: editor.dump().trackEnds.length,
+  });
+  drawRun(0);
+  const running = seen();
+
+  backend.onRender = () => {
+    throw new Error("WebGL2 context lost");
+  };
+  await frame();
+  const stopped = seen();
+  drawRun(800);
+
+  expect(container.get(INPUT_CONTROLLER).followingOtherTab()).toBe(false);
+  expect({ running, stopped, afterAnotherDrag: seen() }).toEqual({
+    running: { mode: "track", held: TRACK_ITEM_ID, readOnly: false, trackEnds: 2 },
+    stopped: { mode: "select", held: null, readOnly: true, trackEnds: 2 },
+    afterAnotherDrag: { mode: "select", held: null, readOnly: true, trackEnds: 2 },
   });
 }, 120_000);
 
@@ -5318,6 +5356,106 @@ describe("notes", () => {
     }).toEqual({ driven: [0], detached: [1], detachedVehicles: 1 });
     play.stop();
   }, 240_000);
+  it.each(["uncouple", "couple", "signal"] as const)(
+    "ends Play with the reason when the train engine fails during %s and starts again",
+    async (action) => {
+      const sim = new InThreadSim();
+      const { editor, backend, container, frame } = await startEditor(
+        [],
+        new BundleDirectoryFetcher(),
+        [],
+        (bound) => {
+          bound
+            .rebind(MODEL_IMPORTER)
+            .toConstantValue(
+              new InThreadModelImporter(
+                bound.get(PART_BUNDLE_LOADER),
+                servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+              ),
+            );
+          bound.rebind(SIM_CLIENT).toConstantValue(sim);
+        },
+      );
+      editor.chooseItem(TRACK_ITEM_ID);
+      dragTrack(editor, backend, [-120 * STUD, 0], [120 * STUD, 0]);
+      editor.chooseItem(null);
+      const wagons = await importUserFile(
+        editor,
+        "my-container-and-tank-wagons.ldr",
+        await myWagons(),
+      );
+      const flatbed = await importUserFile(
+        editor,
+        "my-flatbed-wagon.ldr",
+        await readFile(new URL("../../../import/test-data/my-flatbed-wagon.ldr", import.meta.url)),
+      );
+      await settledPlacer(editor, backend)(wagons, 0, 0);
+      await settledPlacer(editor, backend)(flatbed, 1300, 0);
+      editor.chooseItem(null);
+      const signal = await importUserFile(
+        editor,
+        "my-railway-signal.ldr",
+        new TextEncoder().encode(
+          [
+            "0 My railway signal",
+            "0 Name: my-railway-signal.ldr",
+            "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+            ...[0, 1, 2, 3].map(
+              (level) => `1 ${level === 3 ? 4 : 0} 0 ${-24 * level} 0 1 0 0 0 1 0 0 0 1 3003.dat`,
+            ),
+            "",
+          ].join("\n"),
+        ),
+      );
+      await settledPlacer(editor, backend)(signal, -1600, 140);
+      editor.chooseItem(null);
+      const play = container.get(TRAIN_PLAY);
+      const active = () => play.snapshot().trains.filter((train) => train.active !== false);
+      await play.start();
+      await vi.waitFor(() => expect(play.snapshot().status).toBe("running"));
+      play.chooseDriven(0);
+      if (action === "couple") {
+        play.uncouple(1);
+        await vi.waitFor(() => {
+          if (active().length !== 2) throw new Error("The train has not split yet");
+        });
+        await frame();
+        await vi.waitFor(() => {
+          if (play.snapshot().trains[0]?.coupleWith == null)
+            throw new Error("The trains cannot couple yet");
+        });
+      }
+      const failure = new Error("the train engine stopped working. Start Play again.");
+      if (action === "signal") {
+        await vi.waitFor(() => {
+          if (play.snapshot().signals?.length !== 1) throw new Error("The signal is not ready");
+        });
+        const command = sim.command.bind(sim);
+        vi.spyOn(sim, "command").mockImplementation((next) =>
+          next.kind === "trackside" ? Promise.reject(failure) : command(next),
+        );
+        play.setSignal(0, "stop");
+      } else {
+        vi.spyOn(sim, "regroup").mockRejectedValueOnce(failure);
+        if (action === "uncouple") play.uncouple(1);
+        else play.couple();
+      }
+      await vi.waitFor(() =>
+        expect({ status: play.snapshot().status, error: play.snapshot().error }).toEqual({
+          status: "error",
+          error: "the train engine stopped working. Start Play again",
+        }),
+      );
+      vi.restoreAllMocks();
+      await play.start();
+      await vi.waitFor(() => expect(play.snapshot().status).toBe("running"));
+      play.chooseDriven(0);
+      play.uncouple(1);
+      await vi.waitFor(() => expect(active()).toHaveLength(2));
+      play.stop();
+    },
+    240_000,
+  );
 
   it("opens a world whose stations file is of a newer version read-only, says so in one message naming that file, and leaves the file untouched", async () => {
     const { editor, backend, container } = await storingEditor(new IDBFactory());
@@ -62943,6 +63081,115 @@ it("stands each switch lever at its own rail top: a switch dropped into the rais
     rise: RAISED_LDU,
   });
 }, 300_000);
+
+async function locomotiveOnAnOval(sim: InThreadSim) {
+  const started = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
+  );
+  const { editor, backend, catalog, container } = started;
+  drawOval(editor, backend, TRACK_ITEM_ID, 800);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await placer(editor, backend)(LOCOMOTIVE, 0, 0);
+  editor.chooseItem(null);
+  return { ...started, play: container.get(TRAIN_PLAY) };
+}
+
+it("ends Play with the reason when the train engine fails or sends nothing for 10 seconds of drawn frames, standing the train back where it was placed, and starts again from there, but runs on after the computer slept", async () => {
+  const sim = new InThreadSim();
+  const { backend, play } = await locomotiveOnAnOval(sim);
+  const standing = () => [...backend.vehicles.values()].map(String).toSorted();
+  const placed = standing();
+  const frame = everyAnimationFrame();
+  let now = performance.now();
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const pass = (frames: number, eachMs: number) => {
+    for (let k = 0; k < frames; k++) {
+      now += eachMs;
+      frame();
+    }
+    return play.snapshot().status;
+  };
+  const ended = () => {
+    const { status, error, trains } = play.snapshot();
+    return { status, error, trains, standing: standing() };
+  };
+
+  await play.start();
+  play.drive(TRAIN_SPEED_LDU_PER_S);
+  sim.advance(60);
+  const running = pass(1, 16);
+  sim.stop("the train engine stopped working. Start Play again.");
+  const failed = ended();
+  play.drive(TRAIN_SPEED_LDU_PER_S);
+  await play.start();
+  const restarted = pass(1, 16);
+  const slept = pass(20, 3_600_000);
+  sim.advance(1);
+  const almost = pass(100, 100);
+  const quiet = pass(1, 100);
+  const silent = ended();
+  play.stop();
+
+  expect({ running, failed, restarted, slept, almost, quiet, silent }).toEqual({
+    running: "running",
+    failed: {
+      status: "error",
+      error: "the train engine stopped working. Start Play again",
+      trains: [],
+      standing: placed,
+    },
+    restarted: "running",
+    slept: "running",
+    almost: "running",
+    quiet: "error",
+    silent: {
+      status: "error",
+      error: "the train engine was abandoned",
+      trains: [],
+      standing: placed,
+    },
+  });
+  expect(play.snapshot().status).toBe("idle");
+}, 120_000);
+
+it("can be left while Play is still getting ready, starts no train behind the switch once the download arrives, and starts afresh the next time", async () => {
+  const sim = new InThreadSim();
+  const { editor, container, play } = await locomotiveOnAnOval(sim);
+  const load = vi.spyOn(sim, "load");
+  const gear = container.get(RUNNING_GEAR);
+  const setModels = gear.setModels.bind(gear);
+  const download = Promise.withResolvers<undefined>();
+  const held = vi.spyOn(gear, "setModels").mockImplementation(async (models) => {
+    await download.promise;
+    await setModels(models);
+  });
+
+  const entered = play.start();
+  await vi.waitFor(() => expect(held).toHaveBeenCalledTimes(1));
+  const starting = play.snapshot();
+  const blocks = (["play", "build-mode", "plan-mode"] as const).map((id) =>
+    commandBlocker(id, editor.snapshot(), starting),
+  );
+  play.stop();
+  const left = play.snapshot().status;
+  download.resolve(undefined);
+  await entered;
+  const afterwards = { status: play.snapshot().status, loads: load.mock.calls.length };
+  await play.start();
+  const again = { status: play.snapshot().status, loads: load.mock.calls.length };
+  play.stop();
+
+  expect({ starting: starting.status, blocks, left, afterwards, again }).toEqual({
+    starting: "loading",
+    blocks: [null, null, null],
+    left: "idle",
+    afterwards: { status: "idle", loads: 0 },
+    again: { status: "running", loads: 1 },
+  });
+}, 120_000);
 
 it("sets a train on raised track and on a ramp where it fits, drawn on their rails", async () => {
   const sim = new InThreadSim();

@@ -215,7 +215,7 @@ const PLAY_COMMANDS: ReadonlyArray<PlayCommandId> = [
 describe("play commands", () => {
   it.each<[string, PlaySnapshot, ReadonlyArray<PlayCommandId>]>([
     ["idle", play({ status: "idle" }), ["play"]],
-    ["loading the train", play({ status: "loading" }), []],
+    ["loading the train", play({ status: "loading" }), ["play"]],
     ["running, stopped", play({}), ["play", "throttle-up", "throttle-down", "stop-train"]],
     [
       "running forward",

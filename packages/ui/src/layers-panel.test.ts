@@ -25,12 +25,17 @@ function services() {
   return { editor: container.get(EDITOR), layers: container.get(LAYER_SERVICE) };
 }
 
-function panel(editor: IEditor, layers: ILayerService, { readOnly = false, opening = false } = {}) {
+function panel(
+  editor: IEditor,
+  layers: ILayerService,
+  { readOnly = false, opening = false, stopped = false } = {},
+) {
   return createElement(LayersPanel, {
     editor,
     layers,
     readOnly,
     opening,
+    stopped,
     open: true,
     onOpenChange: () => undefined,
     revealed: 0,
@@ -143,16 +148,24 @@ it.each([
   {
     holding: "in a tab that holds the world read-only",
     opening: false,
+    stopped: false,
     note: "This world is open in another tab, so its layers can't change here.",
   },
   {
     holding: "while the world is still opening",
     opening: true,
+    stopped: false,
     note: "This world is still opening, so its layers can't change until every placed model is in.",
   },
-])("shows every layer control disabled, and says why, $holding", ({ opening, note }) => {
+  {
+    holding: "once the editor has stopped",
+    opening: false,
+    stopped: true,
+    note: "The editor stopped, so its layers can't change until the page is reloaded.",
+  },
+])("shows every layer control disabled, and says why, $holding", ({ opening, stopped, note }) => {
   const { editor, layers } = services();
-  const { container: root } = render(panel(editor, layers, { readOnly: true, opening }));
+  const { container: root } = render(panel(editor, layers, { readOnly: true, opening, stopped }));
 
   expect({
     enabled: Array.from(root.querySelectorAll("input, select, button")).filter(

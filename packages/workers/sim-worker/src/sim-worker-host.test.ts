@@ -9,6 +9,7 @@ import { HALF_TURN_16, pose16, POSE16_IDENTITY, STUD_LDU, zeta16 } from "@brr/ma
 import { RpcEndpoint, SIM_PROTOCOL, type RpcPort } from "@brr/rpc";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import {
+  createSimSession,
   MANUAL_ROUTE,
   ROUTE_AUTOPILOT_DWELLING,
   ROUTE_AUTOPILOT_RUNNING,
@@ -16,12 +17,13 @@ import {
   type SimLoad,
   type SimReply,
   type SimRequest,
+  type SimSessionFactory,
 } from "@brr/sim";
 import { Container } from "inversify";
 import { afterEach, expect, it } from "vitest";
 import type { ISimClock } from "./sim-worker-host.ts";
 import { simWorkerModule } from "./sim-worker.module.ts";
-import { SIM_CLOCK, SIM_WORKER_HOST } from "./tokens.ts";
+import { SIM_CLOCK, SIM_SESSION_FACTORY, SIM_WORKER_HOST } from "./tokens.ts";
 
 const kernel = new LayoutKernel(
   layoutExportsFrom(
@@ -109,7 +111,7 @@ function straightLine(): SimLoad {
   };
 }
 
-function connect(): {
+function connect(createSession: SimSessionFactory = createSimSession): {
   client: RpcEndpoint<SimRequest, SimReply>;
   clock: ManualClock;
   frames: SimReply[];
@@ -138,6 +140,7 @@ function connect(): {
   const container = new Container();
   container.load(simWorkerModule(tracked(channel.port2)));
   container.rebind(SIM_CLOCK).toConstantValue(clock);
+  container.rebind(SIM_SESSION_FACTORY).toConstantValue(createSession);
   container.get(SIM_WORKER_HOST).serve();
   const client = new RpcEndpoint<SimRequest, SimReply>(tracked(channel.port1), SIM_PROTOCOL);
   const frames: SimReply[] = [];
@@ -234,5 +237,37 @@ it("hands a train on its own route to the autopilot, and back to its route when 
     dispatched: { accepted: true, route: 0, state: 7 },
     autopiloted: { accepted: true, route: MANUAL_ROUTE, state: ROUTE_AUTOPILOT_RUNNING },
     routedAgain: { accepted: true, route: 0, state: 7 },
+  });
+});
+
+it("stops the clock and says so once when a tick throws, instead of failing silently on every tick after it, and runs again after the next load", async () => {
+  let breaks = true;
+  const { client, clock, frames, settle } = connect((scenario) => {
+    const session = createSimSession(scenario);
+    if (breaks) {
+      session.simulation.step = () => {
+        throw new Error("unreachable");
+      };
+    }
+    return session;
+  });
+  const load = { kind: "load", load: straightLine(), engine: simEngine } as const;
+  const run = async () => {
+    await client.request(load);
+    client.post({ kind: "run", running: true });
+    await settle();
+    frames.length = 0;
+    for (let i = 0; i < 4; i++) clock.advance(TICK_MS);
+    await settle();
+    return frames.map((reply) => (reply.kind === "failed" ? reply.message : reply.kind));
+  };
+
+  const broken = await run();
+  breaks = false;
+  const mended = await run();
+
+  expect({ broken, mended }).toEqual({
+    broken: ["Error: unreachable"],
+    mended: ["frame", "frame", "frame", "frame"],
   });
 });
