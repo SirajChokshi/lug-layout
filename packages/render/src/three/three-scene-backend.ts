@@ -135,7 +135,6 @@ import { MirroredGeometries } from "./mirrored-geometry.ts";
 import {
   MATRIX4_FLOATS,
   groupRunEnd,
-  isNotUpright,
   isVoxelized,
   CHUNK_STORAGE,
   pageOf,
@@ -213,6 +212,7 @@ import {
   MESH_KIND_FIXED,
   MESH_KIND_STUD,
   PooledMeshRows,
+  shellIsDetailed,
   shownStateOf,
   type LevelGeometryCounts,
   type MeshPage,
@@ -854,13 +854,18 @@ function disposeLevel(level: LevelGeometries): void {
   for (const stud of level.studs) stud.dispose();
 }
 
-function pageNeeds(page: InstancePage, tiered: boolean): ChunkNeeds {
+function pageNeeds(page: InstancePage, tiered: boolean, blendingLooks: Uint8Array): ChunkNeeds {
   const needs = new ChunkNeedsBuilder(TIER_COUNT);
-  writeNeeds(page, tiered, needs);
+  writeNeeds(page, tiered, blendingLooks, needs);
   return needs.build();
 }
 
-function writeNeeds(page: InstancePage, tiered: boolean, needs: NeedSink): void {
+function writeNeeds(
+  page: InstancePage,
+  tiered: boolean,
+  blendingLooks: Uint8Array,
+  needs: NeedSink,
+): void {
   const runs = page.partRuns;
   const count = runs.shape.length;
   let first = 0;
@@ -869,9 +874,10 @@ function writeNeeds(page: InstancePage, tiered: boolean, needs: NeedSink): void 
     const next = groupRunEnd(runs, first);
     needs.need(TIER_NEAR, "detailed", p);
     if (tiered) {
+      const blends = blendingLooks[runs.lookSlot[first] ?? 0] === 1;
       for (let run = first; run < next; run++) {
         const c = runs.instanceClass[run] ?? 0;
-        const level: PaletteLevel = isNotUpright(c) ? "detailed" : "far";
+        const level: PaletteLevel = shellIsDetailed(c, blends) ? "detailed" : "far";
         needs.need(TIER_MID, level, p);
         if (!isVoxelized(c)) needs.need(TIER_FAR, level, p);
       }
@@ -2174,7 +2180,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
     const instanceClass = runs.instanceClass[run] ?? 0;
     if (tier === TIER_FAR && isVoxelized(instanceClass)) return this.farModelPending(owner);
-    return isNotUpright(instanceClass) ? this.detailedPending.has(part) : this.shellPending(part);
+    return shellIsDetailed(instanceClass, this.lookBlends(runs.lookSlot[run] ?? 0))
+      ? this.detailedPending.has(part)
+      : this.shellPending(part);
   }
 
   private computeOwnerWaits(owner: number): boolean {
@@ -3582,13 +3590,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private needsFor(record: ChunkRecord, page: InstancePage): ChunkNeeds {
     const match = this.needsMatch;
-    writeNeeds(page, this.tiered, match);
+    writeNeeds(page, this.tiered, this.blendingLooks, match);
     const current = match.matches(record.needs);
     const earlier = current ? NO_EARLIER_NEEDS : record.earlierNeeds.matching(match);
     match.clear();
     if (current) return record.needs;
     const found = record.earlierNeeds.swap(earlier, record.needs);
-    return found ?? pageNeeds(page, this.tiered);
+    return found ?? pageNeeds(page, this.tiered, this.blendingLooks);
   }
 
   releaseRetiredRows(): void {
@@ -3614,7 +3622,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const replaced = this.vehicles.get(vehicle)?.body;
     const samePage = replaced?.page === page && replaced.tiered === this.tiered;
     this.removeVehicle(vehicle);
-    const needs = samePage ? replaced.needs : pageNeeds(page, this.tiered);
+    const needs = samePage ? replaced.needs : pageNeeds(page, this.tiered, this.blendingLooks);
     const body = new ChunkRecord(null, page, needs, this.vehicleMerging);
     body.tiered = this.tiered;
     body.edgeSlot = vehicleEdgeSlot(vehicle);
@@ -3814,7 +3822,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
     const ghost = this.ghostPage;
     if (ghost && this.ghostNeeds === null) {
-      this.ghostNeeds = pageNeeds(ghost, false);
+      this.ghostNeeds = pageNeeds(ghost, false, this.blendingLooks);
       this.neededMeshListener?.hold(
         this.ghostNeeds.detailedAt(TIER_NEAR),
         this.ghostNeeds.farAt(TIER_NEAR),
@@ -3995,7 +4003,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.ghostNeeds = held;
       return;
     }
-    const needs = pageNeeds(page, false);
+    const needs = pageNeeds(page, false, this.blendingLooks);
     this.neededMeshListener?.hold(needs.detailedAt(TIER_NEAR), needs.farAt(TIER_NEAR));
     if (held) this.release(held, TIER_NEAR);
     this.ghostNeeds = needs;

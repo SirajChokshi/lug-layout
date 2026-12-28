@@ -123,6 +123,27 @@ it("pairs each group's near geometry with its first run's shell, and gives later
   ]);
 });
 
+it("draws the detailed geometry of a see-through part in its shell, inner walls included", () => {
+  const page = pageOf(chunk(), LINEAR, COLOR_LOOK_SLOT, new StudBasisTable());
+
+  expect(rowsOf(page, FAR, Uint8Array.of(1))).toEqual([
+    [B, 0, 0, 0, 0, 1, 1, 1, 1],
+    [B, 1, 0, 0, 1, 1, 1, 1, 0],
+    [B, 2, 0, 0, 2, 1, 1, 1, 1],
+    [F, 2, 0, 0, 2, 1, 1, 1, 1],
+    [B, 3, 0, 0, 3, 1, 1, 1, 1],
+    [B, 4, 0, 0, 4, 3, 1, 1, 1],
+    [F, 4, 0, 0, 4, 3, 1, 1, 1],
+    [B, 4, 0, 0, 5, 0, 1, 1, 1],
+    [F, 4, 0, 0, 5, 0, 1, 1, 1],
+    [B, 4, 0, 0, 6, 0, 1, 1, 0],
+    [F, 4, 0, 0, 6, 0, 1, 1, 0],
+    [B, 5, 0, 0, 7, 1, 1, 1, 1],
+    [F, 5, 0, 0, 7, 1, 1, 1, 1],
+    [F, 5, 0, 1, 7, 1, 1, 1, 1],
+  ]);
+});
+
 it("gives a page without a far level one near row per group and geometry, and no shells", () => {
   const page = pageOf(chunk(), LINEAR, COLOR_LOOK_SLOT, new StudBasisTable());
 
