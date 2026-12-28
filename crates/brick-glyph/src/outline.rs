@@ -1,8 +1,6 @@
-use std::ops::Range;
-
+use brick_geom::top_view::{runs, WORD_BITS};
 use rustc_hash::FxHashMap;
 
-const WORD_BITS: usize = u64::BITS as usize;
 const EAST: u8 = 0;
 const SOUTH: u8 = 1;
 const WEST: u8 = 2;
@@ -13,8 +11,6 @@ const NO_EDGE: u32 = u32::MAX;
 pub(super) struct SampleMask {
     words: Vec<u64>,
     stride: usize,
-    width: usize,
-    depth: usize,
 }
 
 impl SampleMask {
@@ -23,26 +19,18 @@ impl SampleMask {
         SampleMask {
             words: vec![0; stride * depth],
             stride,
-            width,
-            depth,
         }
     }
 
-    pub(super) fn set(&mut self, x: usize, z: usize) {
-        self.words[z * self.stride + x / WORD_BITS] |= 1 << (x % WORD_BITS);
+    pub(super) fn cover(&mut self, x: usize, z: usize, bits: u64) {
+        self.words[z * self.stride + x / WORD_BITS] |= bits;
     }
 
-    fn covered(&self, x: usize, z: usize) -> bool {
-        x < self.width
-            && z < self.depth
-            && self.words[z * self.stride + x / WORD_BITS] & (1 << (x % WORD_BITS)) != 0
-    }
-
-    fn covered_at(&self, x: usize, z: usize, dx: isize, dz: isize) -> bool {
-        match (x.checked_add_signed(dx), z.checked_add_signed(dz)) {
-            (Some(x), Some(z)) => self.covered(x, z),
-            _ => false,
-        }
+    fn row(&self, z: usize) -> &[u64] {
+        self.words
+            .chunks_exact(self.stride)
+            .nth(z)
+            .unwrap_or_default()
     }
 }
 
@@ -75,25 +63,37 @@ struct Boundary {
 }
 
 impl Boundary {
-    fn of(mask: &SampleMask, columns: Range<usize>, rows: Range<usize>) -> Self {
+    fn of(mask: &SampleMask, [left, back]: [usize; 2]) -> Self {
         let mut boundary = Boundary::default();
-        for z in rows.clone() {
-            for x in columns.clone() {
-                if !mask.covered(x, z) {
+        for (z, row) in mask.words.chunks_exact(mask.stride).enumerate() {
+            let above = z.checked_sub(1).map_or(&[][..], |z| mask.row(z));
+            let below = mask.row(z + 1);
+            for (word, &covered) in row.iter().enumerate() {
+                if covered == 0 {
                     continue;
                 }
-                let [i, j] = [(x - columns.start) as u32, (z - rows.start) as u32];
-                if !mask.covered_at(x, z, 0, -1) {
-                    boundary.push([i, j], EAST);
-                }
-                if !mask.covered_at(x, z, 1, 0) {
-                    boundary.push([i + 1, j], SOUTH);
-                }
-                if !mask.covered_at(x, z, 0, 1) {
-                    boundary.push([i + 1, j + 1], WEST);
-                }
-                if !mask.covered_at(x, z, -1, 0) {
-                    boundary.push([i, j + 1], NORTH);
+                let at = |row: &[u64], word: usize| row.get(word).copied().unwrap_or(0);
+                let west =
+                    covered << 1 | word.checked_sub(1).map_or(0, |w| row[w]) >> (WORD_BITS - 1);
+                let east = covered >> 1 | at(row, word + 1) << (WORD_BITS - 1);
+                let (north, south) = (at(above, word), at(below, word));
+                let edged = covered & !(north & east & south & west);
+                for bit in runs(edged).flatten() {
+                    let open = |neighbours: u64| neighbours & (1 << bit) == 0;
+                    let i = (word * WORD_BITS + bit - left) as u32;
+                    let j = (z - back) as u32;
+                    if open(north) {
+                        boundary.push([i, j], EAST);
+                    }
+                    if open(east) {
+                        boundary.push([i + 1, j], SOUTH);
+                    }
+                    if open(south) {
+                        boundary.push([i + 1, j + 1], WEST);
+                    }
+                    if open(west) {
+                        boundary.push([i, j + 1], NORTH);
+                    }
                 }
             }
         }
@@ -169,10 +169,6 @@ fn turns(origin: [u32; 2], directions: &[u8]) -> Vec<[u16; 2]> {
     vertices.into_iter().map(|(vertex, _)| vertex).collect()
 }
 
-pub(super) fn trace(
-    mask: &SampleMask,
-    columns: Range<usize>,
-    rows: Range<usize>,
-) -> Vec<Vec<[u16; 2]>> {
-    Boundary::of(mask, columns, rows).loops()
+pub(super) fn trace(mask: &SampleMask, first: [usize; 2]) -> Vec<Vec<[u16; 2]>> {
+    Boundary::of(mask, first).loops()
 }

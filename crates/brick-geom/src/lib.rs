@@ -7,3 +7,4 @@ pub mod homogeneous;
 pub mod outline;
 pub mod polygon_union;
 pub mod rings;
+pub mod top_view;
