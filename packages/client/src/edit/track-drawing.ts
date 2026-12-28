@@ -3488,8 +3488,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.openEndViews;
   }
 
-  closedCircuits(): number {
-    const { placementCount, endPlacement, endPartner } = this.graph;
+  circuitSnapshot(): () => number {
+    const graph = this.graph;
+    return () => this.closedCircuits(graph);
+  }
+
+  closedCircuits(graph: TrackGraph = this.graph): number {
+    const { placementCount, endPlacement, endPartner } = graph;
     const runs = Int32Array.from({ length: placementCount }, (_, p) => p);
     let joins = 0;
     let parts = placementCount;
@@ -8420,8 +8425,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     };
   }
 
-  applyTrack(change: TrackChange): ReadonlyArray<number> {
-    const touched = new Set<number>();
+  applyTrack(change: TrackChange, touched: Set<number> = new Set()): ReadonlyArray<number> {
     for (let i = change.lift.length - 1; i >= 0; i--) {
       const at = change.lift[i];
       if (!at) continue;
