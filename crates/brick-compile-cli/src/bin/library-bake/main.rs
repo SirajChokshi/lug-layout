@@ -202,6 +202,7 @@ fn worker(shared: &Shared<'_>, index: usize) -> Result<Worker, String> {
         stud_primitives,
         unofficial_allowlist: strings(&shared.palette, "unofficialAllowlist")?,
         technic: TechnicPrimitives::from_table(&shared.primitives)?,
+        ..CompileOptions::default()
     };
     let studs = StudMeshes::compile(
         &library,

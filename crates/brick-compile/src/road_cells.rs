@@ -137,8 +137,7 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use crate::compile::{compile_part, CompileOptions, RollingMode};
-    use brick_extract::technic::TechnicPrimitives;
+    use crate::compile::{compile_part, CompileOptions};
     use brick_ldraw::library::{Library, Lod};
 
     struct Files(HashMap<String, String>);
@@ -170,9 +169,7 @@ mod tests {
         let options = CompileOptions {
             lod: Lod::Standard,
             stud_primitives: vec!["stud.dat".to_string()],
-            unofficial_allowlist: Vec::new(),
-            technic: TechnicPrimitives::default(),
-            rolling_mode: RollingMode::Skip,
+            ..CompileOptions::default()
         };
         let part =
             compile_part(&library, "user-made-plate.dat", &options).expect("the plate compiles");

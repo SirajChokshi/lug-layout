@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Mutex;
 use std::thread;
@@ -377,24 +378,44 @@ pub fn with_visibility_cache<T>(cache: Rc<dyn VisibilityCache>, run: impl FnOnce
     run()
 }
 
-pub fn drop_hidden_from_above(triangles: &mut Vec<Triangle>) {
-    let cache = VISIBILITY_CACHE.with(|current| current.borrow().clone());
-    let visible = match cache {
-        Some(cache) => match cache
-            .cached(triangles)
-            .filter(|visible| visible.len() == triangles.len())
-        {
-            Some(visible) => visible,
-            None => {
-                let visible = visible_from_above(triangles);
-                cache.store(triangles, &visible);
-                visible
-            }
-        },
-        None => visible_from_above(triangles),
+fn cached_visible_from_above(triangles: &[Triangle]) -> Vec<bool> {
+    let Some(cache) = VISIBILITY_CACHE.with(|current| current.borrow().clone()) else {
+        return visible_from_above(triangles);
     };
-    let mut keep = visible.into_iter();
-    triangles.retain(|_| keep.next().unwrap_or(true));
+    match cache
+        .cached(triangles)
+        .filter(|visible| visible.len() == triangles.len())
+    {
+        Some(visible) => visible,
+        None => {
+            let visible = visible_from_above(triangles);
+            cache.store(triangles, &visible);
+            visible
+        }
+    }
+}
+
+pub fn drop_hidden_from_above(triangles: &mut Vec<Triangle>, see_through: &HashSet<u32>) {
+    let is_see_through = |triangle: &Triangle| see_through.contains(&triangle.color);
+    let mut seen_past_all = cached_visible_from_above(triangles).into_iter();
+    if !triangles.iter().any(is_see_through) {
+        triangles.retain(|_| seen_past_all.next().unwrap_or(true));
+        return;
+    }
+    let solid: Vec<Triangle> = triangles
+        .iter()
+        .filter(|triangle| !is_see_through(triangle))
+        .cloned()
+        .collect();
+    let mut seen_past_solid = cached_visible_from_above(&solid).into_iter();
+    triangles.retain(|triangle| {
+        let seen = seen_past_all.next();
+        if is_see_through(triangle) {
+            seen.unwrap_or(true)
+        } else {
+            seen_past_solid.next().unwrap_or(true)
+        }
+    });
 }
 
 #[cfg(test)]

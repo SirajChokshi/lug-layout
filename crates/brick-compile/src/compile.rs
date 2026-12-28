@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use rustc_hash::FxHashSet;
 use serde_json::{json, Value};
 
@@ -68,6 +70,7 @@ pub struct CompileOptions {
     pub unofficial_allowlist: Vec<String>,
     pub technic: TechnicPrimitives,
     pub rolling_mode: RollingMode,
+    pub see_through: HashSet<u32>,
 }
 
 const UNOFFICIAL_PREFIX: &str = "Unofficial_";
@@ -341,7 +344,7 @@ pub fn compile_part<L: Library>(
         None => read_printed_rolling(&flattened.triangles, &flattened.exact, roundness),
     });
     if options.lod == Lod::Far {
-        occlusion::drop_hidden_from_above(&mut flattened.triangles);
+        occlusion::drop_hidden_from_above(&mut flattened.triangles, &options.see_through);
     }
     for edge in &mut flattened.hard_edges {
         *edge = edge.map(to_y_up);
