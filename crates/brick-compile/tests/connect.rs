@@ -2082,6 +2082,45 @@ fn a_wall_off_to_the_side_does_not_stop_a_stud_sliding_toward_its_line() {
     assert_eq!(at_mouth("parts/walled.dat"), open);
 }
 
+fn raw_box([x0, y0, z0]: [i32; 3], [x1, y1, z1]: [i32; 3]) -> String {
+    format!(
+        "4 16 {x0} {y0} {z0} {x1} {y0} {z0} {x1} {y0} {z1} {x0} {y0} {z1}\n\
+         4 16 {x0} {y1} {z0} {x1} {y1} {z0} {x1} {y1} {z1} {x0} {y1} {z1}\n\
+         4 16 {x0} {y0} {z0} {x1} {y0} {z0} {x1} {y1} {z0} {x0} {y1} {z0}\n\
+         4 16 {x0} {y0} {z1} {x1} {y0} {z1} {x1} {y1} {z1} {x0} {y1} {z1}\n\
+         4 16 {x0} {y0} {z0} {x0} {y1} {z0} {x0} {y1} {z1} {x0} {y0} {z1}\n\
+         4 16 {x1} {y0} {z0} {x1} {y1} {z0} {x1} {y1} {z1} {x1} {y0} {z1}\n"
+    )
+}
+
+#[test]
+fn a_socket_is_read_beside_a_groove_in_another_side_at_the_same_distance() {
+    let core = raw_box([-10, -10, -10], [12, 12, 10]);
+    let groove = raw_box([12, -10, -10], [20, -6, 10]) + &raw_box([12, 6, -10], [20, 12, 10]);
+    let socket = raw_box([-10, 12, -10], [-6, 20, 10])
+        + &raw_box([6, 12, -10], [12, 20, 10])
+        + &raw_box([-6, 12, -10], [6, 20, -6])
+        + &raw_box([-6, 12, 6], [6, 20, 10]);
+    let library = with_parts(
+        pinned("ldraw"),
+        &[(
+            "parts/grooved.dat",
+            format!("0 Custom Grooved Socket\n0 BFC NOCERTIFY\n{core}{groove}{socket}"),
+        )],
+    );
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
+    let faces = faces_of(&inferred.infer("parts/grooved.dat").connectors);
+    let [face] = faces.as_slice() else {
+        panic!("one socket, got {faces:?}");
+    };
+    assert_eq!(
+        (face.gender, face.origin),
+        (Gender::Female, [0.0, -20.0, 0.0])
+    );
+}
+
 fn slit_pocket(far_brick: bool) -> String {
     let upright = |(x0, z0): (f64, f64), (x1, z1): (f64, f64)| {
         format!("4 16 {x0} 0 {z0} {x1} 0 {z1} {x1} 8 {z1} {x0} 8 {z0}\n")
