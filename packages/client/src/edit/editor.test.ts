@@ -67323,7 +67323,7 @@ it("moves laid track together with a user's platform seated on its studs, the pl
   expect({ alone, together }).toEqual({ alone: carried, together: carried });
 }, 240_000);
 
-function startHalt() {
+function startHalt(rebind: (container: Container) => void = () => undefined) {
   return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
@@ -67334,6 +67334,7 @@ function startHalt() {
         ),
       );
     bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    rebind(bound);
   });
 }
 
@@ -67416,6 +67417,106 @@ it("saves a user's platform and the laid straight it stands on as a kit, beside 
     refusal: null,
     placed: [expect.stringMatching(/^import:\S+ -?\d+,-?\d+ y1$/u)],
     track: 1,
+  });
+}, 240_000);
+
+const MY_LONG_PLATFORM = usersBricks("my-long-platform.ldr", [
+  "1 15 0 0 0 0 0 1 0 1 0 -1 0 0 3034.dat",
+]);
+
+it("saves and reopens a plan whose only model is a user's platform standing on the plan's own laid track, even while the track's studs are still to load, and refuses it when that track is outside the plan", async () => {
+  const { editor, backend, frame, container } = await startHalt();
+  const plans = container.get(PLAN_SERVICE);
+  const platform = await importUserFile(editor, "my-long-platform.ldr", MY_LONG_PLATFORM);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 24 * STUD], [16 * STUD, 24 * STUD]);
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  await chosen(editor, platform);
+  backend.aim(80, 31 * STUD);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const { planId, tableId } = plans.drawTable({ minX: -640, minZ: 640, maxX: 640, maxZ: 1920 });
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const farEndOnly = {
+    saved: (await editor.exportPlan(planId)) !== null,
+    error: editor.snapshot().fileError,
+  };
+  plans.placeTable(planId, tableId, { minX: -640, minZ: 0, maxX: 640, maxZ: 1280 });
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const saved = await editor.exportPlan(planId);
+
+  expect({
+    placed: posesOf(editor),
+    farEndOnly,
+    withTheStraight: { saved: saved !== null, error: editor.snapshot().fileError },
+  }).toEqual({
+    placed: [`${platform} 80,620 y1`],
+    farEndOnly: {
+      saved: false,
+      error: expect.stringContaining("Plan 1: has no model standing on the table"),
+    },
+    withTheStraight: { saved: true, error: null },
+  });
+  if (!saved) throw new Error("the plan wasn't saved");
+
+  let offline = true;
+  const worker = loopbackLayout(layoutKernelOf, () => messageChannelPorts({ count: 0 }));
+  const reopened = await startHalt((bound) => {
+    bound.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
+    bound.rebind(LAYOUT_DRIVE).toConstantValue(worker.drive);
+    const tables = bound.get(CONNECTOR_TABLES);
+    bound.rebind(CONNECTOR_TABLES).toConstantValue({
+      load: (placeable) =>
+        offline && !placeable.id.startsWith("import:")
+          ? Promise.reject(new Error("offline"))
+          : tables.load(placeable),
+      loaded: (placeable) => tables.loaded(placeable),
+    });
+  });
+  expect(await reopened.editor.importWorld((await editor.exportWorld()).bytes)).toBe(true);
+  await vi.waitFor(() =>
+    expect(reopened.editor.snapshot().catalogError).toBe(
+      "track connector records can't be read: offline",
+    ),
+  );
+  const [reopenedPlan] = reopened.container.get(PLAN_SERVICE).plans();
+  if (!reopenedPlan) throw new Error("the plan wasn't reopened");
+  expect(await reopened.editor.exportPlan(reopenedPlan.id)).toBeNull();
+  offline = false;
+  expect({
+    saved: (await reopened.editor.exportPlan(reopenedPlan.id)) !== null,
+    error: reopened.editor.snapshot().fileError,
+  }).toEqual({ saved: true, error: null });
+
+  const platformLoaded = Promise.withResolvers<void>();
+  const club = await startHalt((bound) => {
+    const tables = bound.get(CONNECTOR_TABLES);
+    bound.rebind(CONNECTOR_TABLES).toConstantValue({
+      load: async (placeable) => {
+        const isPlatform = placeable.id.startsWith("import:");
+        if (!isPlatform) await platformLoaded.promise;
+        const loaded = await tables.load(placeable);
+        if (isPlatform) platformLoaded.resolve();
+        return loaded;
+      },
+      loaded: (placeable) => tables.loaded(placeable),
+    });
+  });
+  const opened = await club.editor.openPlan({ name: saved.fileName, bytes: saved.bytes });
+
+  expect({
+    opened,
+    error: club.editor.snapshot().fileError,
+    placed: posesOf(club.editor),
+    track: club.editor.dump().laidTrack.length,
+  }).toEqual({
+    opened: true,
+    error: null,
+    placed: [expect.stringMatching(/^import:\S+ 80,620 y1$/u)],
+    track: 2,
   });
 }, 240_000);
 
