@@ -465,9 +465,7 @@ impl MateZones {
 
     pub fn next_standing(&self, from: usize, gone: &FxHashSet<i32>) -> Option<usize> {
         let left = self.zones.get(from..)?;
-        let ahead = left
-            .iter()
-            .position(|zone| zone.slanted || !gone.contains(&zone.partner))?;
+        let ahead = left.iter().position(|zone| !gone.contains(&zone.partner))?;
         Some(from + ahead)
     }
 

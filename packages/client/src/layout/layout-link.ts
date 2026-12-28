@@ -995,6 +995,10 @@ class IdStack {
     words.push(this.top);
     for (let k = 0; k < this.top; k++) words.push(this.ids[k] ?? 0);
   }
+
+  copy(): Float64Array {
+    return this.ids.slice(0, this.top);
+  }
 }
 
 function sameNumbers(kept: ArrayLike<number>, now: ArrayLike<number>, count: number): boolean {
@@ -2787,13 +2791,15 @@ export class LayoutLink {
   slantedJoints(body: PlacementBody, pose: KernelPose): Float64Array {
     const id = this.bodyId(body);
     const { x, z, yPlates, rot } = pose;
+    const withdrawn = this.withdrawnIds.copy();
     const answer = this.editorQuery(
-      `slantedJoints:${id}:${x},${z},${yPlates},${rot}`,
+      `slantedJoints:${id}:${x},${z},${yPlates},${rot}:${withdrawn.join(",")}`,
       (ticket) => ({
         op: "slantedJoints",
         ticket,
         body: id,
         pose: { x, z, yPlates, rot },
+        withdrawn,
       }),
     );
     return answer.op === "slantedJoints" ? answer.joints : new Float64Array(0);
@@ -3644,7 +3650,7 @@ export class LayoutLink {
     return slot.read(this.answerCursor);
   }
 
-  private nextEpoch(): void {
+  nextEpoch(): void {
     const words = this.epochWords;
     words[0] = this.epoch;
     this.changeWorld(words, words.length);
