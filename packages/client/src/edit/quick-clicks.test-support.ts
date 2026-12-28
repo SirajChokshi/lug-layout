@@ -62,7 +62,8 @@ export type Step =
         | "paste"
         | "group"
         | "fill tables"
-        | "grid";
+        | "grid"
+        | "place more";
     };
 
 export interface Parts {
@@ -569,6 +570,9 @@ export class Builder {
         return;
       case "grid":
         this.input.run("cycle-fill-grid", 0);
+        return;
+      case "place more":
+        this.command(() => editor.placeMoreLikeSelection(0));
         return;
       default: {
         const unhandled: never = step;

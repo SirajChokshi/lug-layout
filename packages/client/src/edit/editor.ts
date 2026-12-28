@@ -6877,6 +6877,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.trackSeatPending.delete(held);
         this.trackSeatVariants.set(variant, pending);
       }
+      this.awayFromRest.delete(variant);
       this.resumeModuleUpdate();
       if (this.fillTakesCopy()) return;
       if (this.active?.id !== held) {
@@ -13464,6 +13465,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.chooseItemNow(null);
       return;
     }
+    this.keepsPickedFrame = this.placementMode() === "precise";
     this.update({ lastFill: null });
     if (id !== null && id !== this.state.activeItem) this.dropRefusal();
     this.holdItem(id);
@@ -14998,6 +15000,7 @@ export class Editor implements IEditor, IEditedWorld {
     seeksConnectors: boolean,
   ): FrameRefusal | null {
     const { frameOffset, frameSeat } = this;
+    if (seeksConnectors) this.keepsPickedFrame = false;
     const boxSeated =
       seeksConnectors &&
       this.layoutLink.boxSeat(
@@ -15021,6 +15024,15 @@ export class Editor implements IEditor, IEditedWorld {
       return null;
     }
     if (!seated) {
+      if (!this.keepsPickedFrame && !this.leavingSeat && this.leftItsSeat(placeable)) {
+        this.leavingSeat = true;
+        try {
+          this.holdFrameVariant(this.frameVariants.sourceOf(placeable.id));
+        } finally {
+          this.leavingSeat = false;
+        }
+        return null;
+      }
       frameOffset.set(this.restOffsetFor(placeable));
       if (isZeroOffset(frameOffset)) return null;
       return this.holdVariantAt(placeable, frameOffset, seated);
@@ -15031,6 +15043,33 @@ export class Editor implements IEditor, IEditedWorld {
       return null;
     }
     return this.holdVariantAt(placeable, this.sourceOffset, seated);
+  }
+
+  private leavingSeat = false;
+  private keepsPickedFrame = false;
+  private readonly awayFromRest = new Map<string, boolean>();
+
+  private leftItsSeat(held: Placeable): boolean {
+    const known = this.awayFromRest.get(held.id);
+    if (known !== undefined) return known;
+    if (this.frameVariants.sourceOf(held.id) === held.id) this.recallFrameSource(held);
+    const sourceId = this.frameVariants.sourceOf(held.id);
+    let away = false;
+    if (sourceId !== held.id) {
+      const refId = this.catalog.itemRefId(sourceId);
+      const source = refId === null ? null : (this.catalog.placeables()[refId] ?? null);
+      if (source === null) return false;
+      away = !this.frameVariants.standsAt(held.id, this.restOffsetFor(source));
+    }
+    this.awayFromRest.set(held.id, away);
+    return away;
+  }
+
+  private recallFrameSource(copy: Placeable): void {
+    const source = this.frameSourceOf(copy);
+    const offset = frameOffsetSixteenths(copy.credit);
+    if (source === null || source === copy.id || offset === null) return;
+    this.frameVariants.recall(copy.id, source, offset);
   }
 
   private measureFromFileOrigin({ frameShift, seatOffset }: Placeable): void {

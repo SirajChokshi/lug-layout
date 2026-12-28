@@ -40,6 +40,7 @@ const FIGURE_Z = 320;
 const OPEN_BASEPLATE_X = 120;
 const OPEN_BASEPLATE_Z = 120;
 const NECK_PEG = 1;
+const BASEPLATE_STUD = 1;
 
 let scheduledFrame: FrameRequestCallback | null = null;
 
@@ -154,6 +155,6 @@ it("moves the pointer to where it already is, with a user's own minifig head hel
   expect({ variantBuilding, onTheNeck, overOpenBaseplate }).toEqual({
     variantBuilding: { accepted: false, joints: 0, windows: NO_BYTES },
     onTheNeck: { accepted: true, joints: NECK_PEG, windows: NO_BYTES },
-    overOpenBaseplate: { accepted: true, joints: 0, windows: NO_BYTES },
+    overOpenBaseplate: { accepted: true, joints: BASEPLATE_STUD, windows: NO_BYTES },
   });
 }, 600_000);
