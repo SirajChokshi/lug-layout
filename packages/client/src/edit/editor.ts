@@ -217,6 +217,7 @@ import {
 import {
   FOOTPRINT_SEGMENT_FLOATS,
   FootprintColumns,
+  IdList,
   VersionChanges,
   TRACK_FAMILY,
 } from "@brr/domain";
@@ -6294,33 +6295,28 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly restingViews = new PlacedViewList();
   private readonly restingOwners = new OwnerList();
   private liftHeldSupport: HeldSupport | null = null;
-  private liftChecked: Connected | null = null;
-  private liftAccepted = false;
-  private liftCheckedAt: LatticePose | null = null;
+  private readonly liftOwners = new IdList();
+  private liftConnected: Connected | null = null;
+  private liftPose: LatticePose | null = null;
+  private liftableTopLdu = 0;
+  private readonly askLift = (): boolean => {
+    const connected = this.liftConnected;
+    const pose = this.liftPose;
+    if (connected === null || pose === null) throw new Error("no lift is being asked");
+    return this.search.standsLifting(
+      connected,
+      pose,
+      RESTS_ON_TABLE_Y_PLATES,
+      this.liftableTopLdu,
+      this.liftOwners,
+      this.liftChoice.overlap,
+    );
+  };
   private liftPlanModel: PlacedModel | null = null;
   private readonly placedViews = new Map<number, KeptPlacedView>();
   private readonly hiddenLayers = new Map<number, Subject>();
   private readonly toldHidden = new WeakMap<Reason, Reason>();
   private readonly overlappedPartBoxes = new WeakMap<PlacedModel, Float64Array>();
-  private readonly checkLiftedPose = (): void => {
-    const connected = this.liftChecked;
-    const pose = this.liftCheckedAt;
-    if (!connected || !pose) return;
-    if (this.liftAnswered >= 0) {
-      const answer = this.groupLiftAnswers;
-      answer.at = this.liftAnswered * GROUP_LIFT_WORDS;
-      this.liftAnswered = -1;
-      this.liftAccepted = answer.next() === 1;
-      answer.overlap(this.liftChoice.overlap);
-      return;
-    }
-    this.liftAccepted = this.search.accepts(
-      connected,
-      pose,
-      RESTS_ON_TABLE_Y_PLATES,
-      this.liftChoice.overlap,
-    );
-  };
   private readonly meetsLiftedInPlan = (box: WorldBox): boolean =>
     this.liftPlanModel?.meetsInPlan(box) ?? false;
   private readonly viewOfPlaced = (owner: number): PlacedModelView | null =>
@@ -6397,7 +6393,6 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly leftJoints = new PartnerCounts();
   private leftHeld: GroupEdit | null = null;
   private leftTargets: ReadonlyArray<PlacementPose> | null = null;
-  private readonly liftWithdrawn = new Set<number>();
   private readonly liftSkipScratch: ScratchTrackSkip = { moving: new Set(), owners: new Set() };
   private liftSkip = NO_TRACK_SKIP;
   private modelInsert: {
@@ -16504,6 +16499,7 @@ export class Editor implements IEditor, IEditedWorld {
     for (let s = 0; s < steps; s++) {
       if (!this.mayLiftCleanly(s + 1)) continue;
       const at = this.liftStepAt(pose, s, window);
+      if (!this.standsLifting(placeable, connected, at)) continue;
       const clean = this.liftUnder(placeable, connected, at, this.stepLift);
       if (clean.kind === "lifts" && this.liftCovered(clean.lifted, s + 1)) {
         return this.offerOf(at, clean);
@@ -16534,6 +16530,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (cover === "exposed") continue;
       const at = this.liftStepAt(pose, s, window);
       if (cover === "covered") {
+        if (!this.standsLifting(placeable, connected, at)) continue;
         const swap = this.liftUnder(placeable, connected, at, this.stepLift);
         if (swap.kind !== "lifts") continue;
         const clear = this.clearStepAsNear(placeable, connected, pose, window, s, steps);
@@ -16576,7 +16573,8 @@ export class Editor implements IEditor, IEditedWorld {
 
   private fitsClear(placeable: Placeable, connected: Connected, pose: LatticePose): boolean {
     return (
-      this.search.accepts(connected, pose, RESTS_ON_TABLE_Y_PLATES, this.liftChoice.overlap) &&
+      this.standsLifting(placeable, connected, pose) &&
+      this.liftOwners.count === 0 &&
       this.heldPoseRefusal(placeable, pose) === null
     );
   }
@@ -16979,26 +16977,32 @@ export class Editor implements IEditor, IEditedWorld {
     const flat = (tops[HIGHEST_TOP] ?? 0) <= baseTopLdu;
     const lifted = into.lifted;
     lifted.clear();
-    const choice = this.liftChoice;
-    this.liftChecked = connected;
-    this.liftCheckedAt = pose;
-    try {
-      for (;;) {
-        this.search.withdrawn(this.liftWithdrawnFor(withheld, lifted), this.checkLiftedPose);
-        if (this.liftAccepted) break;
-        const blocker = this.searchModels.get(choice.overlap.owner);
-        if (blocker && earlier?.has(blocker)) return NO_LIFT;
-        if (!blocker || !liesUnder(blocker, pose.yPlates * PLATE_LDU + baseTopLdu)) {
-          return this.stoppedLift(placeable, pose, lifted, blocker);
-        }
-        lifted.set(choice.overlap.owner, blocker);
+    const { overlap } = this.liftChoice;
+    if (this.liftAnswered >= 0) {
+      const answer = this.groupLiftAnswers;
+      answer.at = this.liftAnswered * GROUP_LIFT_WORDS;
+      this.liftAnswered = -1;
+      const accepted = answer.next() === 1;
+      answer.overlap(overlap);
+      const blocker = this.searchModels.get(overlap.owner);
+      if (accepted || !blocker || !liesUnder(blocker, pose.yPlates * PLATE_LDU + baseTopLdu)) {
+        return NO_LIFT;
       }
-    } finally {
-      this.liftChecked = null;
-      this.liftCheckedAt = null;
+    }
+    const stands = this.standsLifting(placeable, connected, pose, withheld);
+    const owners = this.liftOwners;
+    for (let k = 0; k < owners.count; k++) {
+      const owner = owners.at(k);
+      const model = this.searchModel(owner);
+      if (earlier?.has(model)) return NO_LIFT;
+      lifted.set(owner, model);
+    }
+    if (!stands) {
+      const blocker = this.searchModels.get(overlap.owner);
+      if (blocker && earlier?.has(blocker)) return NO_LIFT;
+      return this.stoppedLift(placeable, pose, lifted, blocker);
     }
     if (
-      !this.liftAccepted ||
       lifted.size === 0 ||
       (flat && !this.swapsForCoveredPlates(placeable, connected.volumes, pose, lifted))
     ) {
@@ -17039,16 +17043,21 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private liftWithdrawnFor(
-    withheld: ReadonlySet<number>,
-    lifted: LiftedModels,
-  ): ReadonlySet<number> {
-    if (withheld.size === 0) return lifted.owners;
-    const withdrawn = this.liftWithdrawn;
-    withdrawn.clear();
-    for (const id of withheld) withdrawn.add(id);
-    for (let i = 0; i < lifted.size; i++) withdrawn.add(lifted.ownerAt(i));
-    return withdrawn;
+  private standsLifting(
+    placeable: Placeable,
+    connected: Connected,
+    pose: LatticePose,
+    withheld: ReadonlySet<number> = NO_SEARCH_IDS,
+  ): boolean {
+    this.liftConnected = connected;
+    this.liftPose = pose;
+    this.liftableTopLdu = pose.yPlates * PLATE_LDU + (partTopsLdu(placeable)[BASE_TOP] ?? 0);
+    try {
+      return this.search.withdrawn(withheld, this.askLift);
+    } finally {
+      this.liftConnected = null;
+      this.liftPose = null;
+    }
   }
 
   private stoppedLift(

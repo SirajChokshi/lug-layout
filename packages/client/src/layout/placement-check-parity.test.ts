@@ -124,3 +124,46 @@ it(
   },
   PARITY_TIMEOUT_MS,
 );
+
+interface InTheWay {
+  readonly oneAtATime: ReadonlyArray<unknown>;
+  readonly atOnce: ReadonlyArray<unknown>;
+  readonly standsWithoutThem: boolean;
+  readonly saidToStand: boolean;
+}
+
+it(
+  "finds every placement in a held body's way at once, in the order and with the overlaps that taking them away one at a time finds",
+  async () => {
+    const overlap = placementChoice().overlap;
+    const answers = await checkAnswers((search, site): InTheWay => {
+      const accepts = () => search.accepts(site.body, site.pose, TABLE_Y_PLATES, overlap);
+      const gone = new Set(site.withheld);
+      const oneAtATime: unknown[] = [];
+      let accepted = atSite(search, site, accepts);
+      while (!accepted && overlap.owner >= 0) {
+        oneAtATime.push(verdictOf(false, overlap));
+        gone.add(overlap.owner);
+        accepted = search.withdrawn(gone, accepts);
+      }
+      return atSite(search, site, () => {
+        const found = search.blockers(site.body, site.pose, TABLE_Y_PLATES);
+        const atOnce = Array.from({ length: found.count }, (_, k) => {
+          found.hitAt(k, overlap);
+          return verdictOf(false, overlap);
+        });
+        return {
+          oneAtATime,
+          atOnce,
+          standsWithoutThem: accepted,
+          saidToStand: found.standsWithout,
+        };
+      });
+    });
+    const sites = answers.flatMap(({ probed }) => probed as InTheWay[]);
+    expect(sites.map(({ atOnce }) => atOnce)).toEqual(sites.map(({ oneAtATime }) => oneAtATime));
+    expect(sites.filter((site) => site.saidToStand && !site.standsWithoutThem)).toEqual([]);
+    expect(sites.filter(({ atOnce }) => atOnce.length > 1).length).toBeGreaterThan(0);
+  },
+  PARITY_TIMEOUT_MS,
+);
