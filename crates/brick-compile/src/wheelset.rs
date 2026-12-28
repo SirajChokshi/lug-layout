@@ -41,6 +41,14 @@ impl WheelsetProfile {
         surface.axis == self.axis && surface.at == self.at
     }
 
+    pub fn grooved(&self, surfaces: &[RollingSurface]) -> bool {
+        let [below, above] = &self.wheels;
+        surfaces.iter().any(|surface| {
+            let beyond = surface.to <= below.tread.from || surface.from >= above.tread.to;
+            beyond && self.holds(surface) && surface.reaches(&above.flange.radius)
+        })
+    }
+
     pub fn to_json(&self) -> Value {
         let wheel = |wheel: &Wheel| {
             json!({

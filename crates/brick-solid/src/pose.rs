@@ -172,6 +172,49 @@ pub fn component(
     members
 }
 
+pub fn spread<'n>(
+    seed: usize,
+    neighbours: impl Fn(usize) -> &'n [usize],
+    admit: impl Fn(usize) -> bool,
+) -> Vec<usize> {
+    let mut members = vec![seed];
+    let mut queue = VecDeque::from([seed]);
+    while let Some(current) = queue.pop_front() {
+        for &next in neighbours(current) {
+            if admit(next) && !members.contains(&next) {
+                members.push(next);
+                queue.push_back(next);
+            }
+        }
+    }
+    brick_math::sort(&mut members);
+    members
+}
+
+pub fn absorb<'n>(
+    held: Vec<usize>,
+    seeds: &[usize],
+    neighbours: impl Fn(usize) -> &'n [usize],
+    whole: impl Fn(&[usize]) -> bool,
+) -> Vec<usize> {
+    let outside = |part: usize| held.binary_search(&part).is_err();
+    let mut seen: Vec<usize> = Vec::new();
+    let mut joined = held.clone();
+    for &seed in seeds.iter().filter(|seed| outside(**seed)) {
+        if seen.contains(&seed) {
+            continue;
+        }
+        let group = spread(seed, &neighbours, outside);
+        let touches = |part: &usize| neighbours(*part).iter().any(|&other| !outside(other));
+        if group.iter().any(touches) && whole(&group) {
+            joined.extend(&group);
+        }
+        seen.extend(group);
+    }
+    brick_math::sort(&mut joined);
+    joined
+}
+
 pub fn clip_slab(polygon: Vec<Vec3>, along: impl Fn(Vec3) -> f64, keep_above: f64) -> Vec<Vec3> {
     let mut out = Vec::with_capacity(polygon.len() + 2);
     for (i, &current) in polygon.iter().enumerate() {
