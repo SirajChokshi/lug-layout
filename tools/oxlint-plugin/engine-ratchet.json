@@ -32,7 +32,7 @@
     "packages/client/src/edit/track-piers.ts": 391,
     "packages/client/src/edit/track-studs.ts": 146,
     "packages/client/src/edit/track-support.ts": 516,
-    "packages/client/src/play/play-obstacles.ts": 268,
+    "packages/client/src/play/play-obstacles.ts": 266,
     "packages/client/src/running-gear/instance-boxes.ts": 184,
     "packages/client/src/trains/part-clash.ts": 197,
     "packages/domain/src/connect/body-index.ts": 119,

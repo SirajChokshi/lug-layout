@@ -738,6 +738,7 @@ export {
   type TilingInput,
   type TileAlignInput,
   type BoundsGrowth,
+  type PlayObstacleQuery,
   type TilingTops,
   SUPPORT_HELD,
   SUPPORT_HELD_BY_UNHELD,

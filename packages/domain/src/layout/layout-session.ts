@@ -185,6 +185,7 @@ const READ_ONLY_ENGINE: ReadonlySet<string> = new Set([
   "upperParts",
   "verticalGaps",
   "crossingCheck",
+  "playObstacles",
   "modelBuild",
   "boundsGrow",
 ]);
@@ -3850,6 +3851,16 @@ export class LayoutSession {
           output = new Float64Array(0);
         }
         this.editorReply(call.ticket, { op: "crossingCheck", output });
+        return;
+      }
+      case "playObstacles": {
+        let output: Float64Array | null;
+        try {
+          output = kernel.playObstacles(call.query);
+        } catch {
+          output = null;
+        }
+        this.editorReply(call.ticket, { op: "playObstacles", output });
         return;
       }
       case "modelBuild":

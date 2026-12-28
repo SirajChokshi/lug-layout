@@ -52,6 +52,7 @@ import {
   type SlantedOpening,
   type KernelConnectorModel,
   type TileAlignInput,
+  type PlayObstacleQuery,
   type TilingCover,
   type TilingInput,
   type StagedModelTable,
@@ -1620,7 +1621,8 @@ export class LayoutLink {
         if (
           reply.answer.op === "runFrameJudge" ||
           reply.answer.op === "upperParts" ||
-          reply.answer.op === "crossingCheck"
+          reply.answer.op === "crossingCheck" ||
+          reply.answer.op === "playObstacles"
         ) {
           const waiting = this.runFrameWaits.get(reply.ticket);
           this.runFrameWaits.delete(reply.ticket);
@@ -3078,6 +3080,10 @@ export class LayoutLink {
 
   crossingCheck(input: Float64Array): Promise<Float64Array | null> {
     return this.floatQuery((ticket) => ({ op: "crossingCheck", ticket, input }));
+  }
+
+  playObstacles(query: PlayObstacleQuery): Promise<Float64Array | null> {
+    return this.floatQuery((ticket) => ({ op: "playObstacles", ticket, query }));
   }
 
   private async floatQuery(callFor: (ticket: number) => EngineCall): Promise<Float64Array | null> {

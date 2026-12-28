@@ -22,7 +22,7 @@ use brick_math::zeta16::to_studs;
 #[cfg(feature = "track")]
 use lug_engine::track::Body;
 
-pub const PROTOCOL: u32 = 162;
+pub const PROTOCOL: u32 = 163;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -72,6 +72,8 @@ pub struct State {
     pub(crate) envelopes: Envelopes,
     #[cfg(feature = "rolling")]
     pub(crate) routes: crate::routes::Routes,
+    #[cfg(feature = "rolling")]
+    pub(crate) obstacles: Option<lug_engine::rolling::play_obstacles::Index>,
     #[cfg(feature = "track")]
     pub(crate) network: Network,
     pub(crate) rests: crate::rest::Rests,
@@ -238,6 +240,8 @@ impl State {
             envelopes: Envelopes::default(),
             #[cfg(feature = "rolling")]
             routes: crate::routes::Routes::default(),
+            #[cfg(feature = "rolling")]
+            obstacles: None,
             #[cfg(feature = "track")]
             network: Network::default(),
             rests: crate::rest::Rests::default(),
