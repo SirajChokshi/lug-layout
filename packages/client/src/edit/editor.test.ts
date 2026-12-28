@@ -39972,7 +39972,7 @@ it.each([
   240_000,
 );
 
-it("checks a user's model in a two-table plan on plan sync: across the seam, out of reach, loose on a roadway, without catalog ids and in a colour real elements can't be checked against, and counts only the plan's rows in its parts list", async () => {
+it("checks a user's model in a two-table plan on plan sync: across the seam, out of reach, standing on a roadway, without catalog ids and in a colour real elements can't be checked against, and counts only the plan's rows in its parts list", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog, container } = await startEditor(
     [],
@@ -40048,10 +40048,6 @@ it("checks a user's model in a two-table plan on plan sync: across the seam, out
       [
         "realElementsUnverifiable",
         "brick-2x4 (on A, 111 studs from the left and 124 studs from the back) has 1 part and colour pair that can't be checked against real elements: 3001 in Main Colour ×1 (no single Rebrickable colour).",
-      ],
-      [
-        "unsupported",
-        "brick-2x4 (on A, 46 studs from the left and 217 studs from the back) isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.",
       ],
       [
         "realElementsUnverifiable",
@@ -66211,8 +66207,8 @@ async function restFacesEditor() {
 }
 
 describe("support from a flat top, through the brick-layout rest faces", () => {
-  it("stands a user's own minifig loose on a user's own tiled platform, refuses a plank whose weighted end hangs past the platform's edge, and won't delete the platform from under the figure", async () => {
-    const { editor, backend, frame } = await restFacesEditor();
+  it("stands a user's own minifig loose on a user's own tiled platform and counts it supported in a plan, refuses a plank whose weighted end hangs past the platform's edge, and won't delete the platform from under the figure", async () => {
+    const { editor, backend, frame, container } = await restFacesEditor();
     await layoutSettled(editor);
     const platform = await importUserFile(
       editor,
@@ -66265,6 +66261,15 @@ describe("support from a flat top, through the brick-layout rest faces", () => {
     expect(posesOf(editor)).toContain(
       `${figure} ${PLATFORM_X},${PLATFORM_Z} y${PLATFORM_TOP_PLATES}`,
     );
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 640, maxZ: 640 });
+    await supportChecked(editor);
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    expect({
+      inside: plans.insideCount(planId),
+      holdUnknown: plans.contents(planId)?.holdUnknownModels,
+      unsupported: plans.issues(planId).filter((issue) => issue.rule === "unsupported"),
+    }).toEqual({ inside: 2, holdUnknown: 0, unsupported: [] });
     selectAt(editor, backend, PLATFORM_EDGE_CELL_X, PLATFORM_Z);
     editor.deleteSelection(0);
     expect(refusalShown(editor)?.reason).toContain("my-minifig.ldr rests on it");

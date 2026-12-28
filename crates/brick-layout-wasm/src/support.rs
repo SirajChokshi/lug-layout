@@ -75,7 +75,7 @@ impl State {
 
     pub fn support_holdees(&mut self, node: u32) -> i32 {
         self.out.clear();
-        self.out.extend_from_slice(self.support.holdees(node));
+        self.out.extend(self.support.supported_by(node));
         i32::try_from(self.out.len()).unwrap_or(i32::MAX)
     }
 
