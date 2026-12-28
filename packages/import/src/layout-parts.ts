@@ -1,5 +1,6 @@
 import type { BrickCompiler } from "./brick-compiler.ts";
 import { lineReference, sectionList, subfileName, type MpdSection } from "./custom-parts.ts";
+import { withPathPartLines } from "./model-import.ts";
 
 export type AuthoredTurn = readonly [
   number,
@@ -52,15 +53,15 @@ function authoredPlacement(line: string): AuthoredPlacement {
 function reachedSections(
   lines: ReadonlyArray<string>,
   named: ReadonlyMap<string, MpdSection>,
-): ReadonlySet<string> {
-  const reached = new Set<string>();
+): ReadonlySet<MpdSection> {
+  const reached = new Set<MpdSection>();
   const pending: Array<ReadonlyArray<string>> = [lines];
   for (let from = pending.pop(); from !== undefined; from = pending.pop()) {
-    for (const line of from) {
+    for (const line of withPathPartLines(from.join("\n")).split("\n")) {
       const reference = lineReference(line);
       const section = reference === null ? undefined : named.get(reference);
-      if (reference === null || section === undefined || reached.has(reference)) continue;
-      reached.add(reference);
+      if (section === undefined || reached.has(section)) continue;
+      reached.add(section);
       pending.push(section.lines);
     }
   }
@@ -90,13 +91,7 @@ export function layoutParts(
       DRAWING_LINE.test(line) ? keep(line, at) : !EXCHANGE_LINE.test(line),
     );
     const reached = reachedSections(kept, named);
-    const closure = sections.filter(
-      (section) =>
-        section !== main &&
-        section.name !== null &&
-        reached.has(section.name) &&
-        named.get(section.name) === section,
-    );
+    const closure = sections.filter((section) => section !== main && reached.has(section));
     return {
       name,
       text: [...kept, ...closure.flatMap((section) => section.lines)].join("\n"),
