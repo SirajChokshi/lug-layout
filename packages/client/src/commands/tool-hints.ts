@@ -15,6 +15,7 @@ import type {
 import type { TrackRoom } from "../edit/track-drawing.ts";
 import { trackRoomText, trackRoomWarns } from "../edit/track-room-text.ts";
 import {
+  blueprintShortfallOf,
   replacedKindsOf,
   type TrackPieceView,
   type TrackView,
@@ -825,13 +826,17 @@ function shortfallText(held: TrackPieceView, shortfall: HeldShortfall): string {
   }
 }
 
+export function heldShortfallText(held: TrackPieceView): string | null {
+  const { blocked, onLaid } = held;
+  const shortfall = blueprintShortfallOf(held);
+  return blocked?.code === TRACK_REASON.crossesPiece && shortfall && !onLaid
+    ? shortfallText(held, shortfall)
+    : null;
+}
+
 function heldFitText(held: TrackPieceView): string | null {
-  const { blocked, shortfall } = held;
-  if (blocked) {
-    return blocked.code === TRACK_REASON.crossesPiece && shortfall
-      ? shortfallText(held, shortfall)
-      : reasonText(blocked);
-  }
+  const { blocked } = held;
+  if (blocked) return heldShortfallText(held) ?? reasonText(blocked);
   if (held.replaces > 0) {
     const replaced = replacedKindsOf(held) ?? [];
     const named =
