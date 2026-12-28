@@ -155,3 +155,27 @@ it("saves a double-size picture as large as the graphics card's textures allow, 
     { width: 8_192, height: 6_144, pixelsPerCssPx: 12.8, texturesFit: true },
   ]);
 });
+
+it("redraws the shadows a pan left behind before it saves a picture", async () => {
+  class Picture {
+    getContext = () => ({ drawImage: () => undefined });
+  }
+  const { backend } = await countedBackend(LOOK);
+  vi.stubGlobal("OffscreenCanvas", Picture);
+  buildTown(backend);
+  backend.setFarStuds([]);
+  showTown(backend, PERSPECTIVE_VIEW);
+  backend.renderFrame(frameStats());
+  backend.renderFrame(frameStats());
+  const x = TOWN_CENTRE_LDU + CHUNK_LDU;
+  const z = TOWN_CENTRE_LDU;
+  backend.setView(Float64Array.of(x, EYE_HEIGHT_LDU, z + 1, x, 0, z, PERSPECTIVE_VIEW));
+  backend.forceTier("near");
+  backend.renderFrame(frameStats());
+  backend.renderFrame(frameStats());
+  const owed = backend["restShadowsStale"];
+
+  backend.capturePicture(1);
+
+  expect({ owed, after: backend["restShadowsStale"] }).toEqual({ owed: true, after: false });
+});
