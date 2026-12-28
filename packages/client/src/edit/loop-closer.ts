@@ -76,11 +76,10 @@ export class LoopCloser {
     this.changes++;
   }
 
-  preview(key: string | null): boolean {
-    if (key === this.previewKey) return false;
+  preview(key: string | null): void {
+    if (key === this.previewKey) return;
     this.previewKey = key;
     this.changes++;
-    return true;
   }
 
   previewed(): LoopClosure | null {

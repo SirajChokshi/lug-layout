@@ -30,7 +30,6 @@ const OP_TRACK_CATALOG: u32 = 9;
 #[cfg(feature = "track")]
 const OP_TRACK: u32 = 10;
 
-const HAS_CONNECTORS: u32 = 1;
 const HAS_STUDS: u32 = 2;
 const CONNECTOR_WORDS: usize = 7;
 const FREE_FLOATS: usize = 6;
@@ -39,7 +38,6 @@ const KEPT_CONNECTOR_WORDS: usize = 8;
 #[derive(Default)]
 struct KeptPart {
     connectors: PartConnectors,
-    has_connectors: bool,
     studs: Option<Vec<PartStud>>,
 }
 
@@ -57,7 +55,7 @@ pub struct Models {
 
 struct TableKeep {
     connectors: ModelConnectors,
-    input: ModelInput,
+    matrices: Vec<Transform>,
     articulation: ArticulationState,
 }
 
@@ -108,45 +106,12 @@ impl Models {
                 }
             })
             .collect();
-        self.parts.resize_with(
-            self.parts.len().max(starts.len().saturating_sub(1)),
-            KeptPart::default,
-        );
-        for (index, pair) in starts.windows(2).enumerate() {
-            let (from, to) = (pair[0] as usize, pair[1] as usize);
-            let slot = &mut self.parts[index];
-            slot.has_connectors = to > from;
-            slot.connectors = PartConnectors {
-                connectors: faces
-                    .get(from..to)
-                    .unwrap_or(&[])
-                    .iter()
-                    .map(|face| PartConnector {
-                        gender: face.gender,
-                        axis: face.axis,
-                        sixteenths: face.origin,
-                    })
-                    .collect(),
-            };
-        }
         self.table = Some(TableKeep {
             connectors: ModelConnectors {
                 connectors,
                 instance_start: table.instance_start.clone(),
             },
-            input: ModelInput {
-                part: part
-                    .iter()
-                    .map(|&p| {
-                        let at = p as usize;
-                        match (starts.get(at), starts.get(at + 1)) {
-                            (Some(from), Some(to)) if to > from => p,
-                            _ => NO_PART,
-                        }
-                    })
-                    .collect(),
-                matrices: matrices.as_chunks::<TRANSFORM_FLOATS>().0.to_vec(),
-            },
+            matrices: matrices.as_chunks::<TRANSFORM_FLOATS>().0.to_vec(),
             articulation: if part.len() >= 2 && !table.mates.is_empty() {
                 ArticulationState::Pending(Box::new(ArticulationInput {
                     table,
@@ -291,29 +256,14 @@ fn read_part(words: &[u32], floats: &[f64]) -> Option<KeptPart> {
     };
     Some(KeptPart {
         connectors: PartConnectors { connectors },
-        has_connectors: flags & HAS_CONNECTORS != 0,
         studs,
     })
 }
 
-fn read_input(w: &mut Words<'_>, floats: &[f64], parts: &[KeptPart]) -> Option<ModelInput> {
+fn read_matrices(w: &mut Words<'_>, floats: &[f64]) -> Option<Vec<Transform>> {
     let instances = w.count()?;
-    let slots = w.take(instances)?;
-    let mut part = Vec::with_capacity(instances);
-    for &slot in slots {
-        if slot == NO_PART {
-            part.push(NO_PART);
-            continue;
-        }
-        part.push(match parts.get(slot as usize) {
-            Some(known) if !known.has_connectors => NO_PART,
-            _ => slot,
-        });
-    }
-    Some(ModelInput {
-        part,
-        matrices: transforms(floats, instances)?,
-    })
+    w.take(instances)?;
+    transforms(floats, instances)
 }
 
 fn read_connectors(w: &mut Words<'_>, instances: usize) -> Option<ModelConnectors> {
@@ -475,7 +425,7 @@ impl State {
                     if let ArticulationState::Pending(input) = &table.articulation {
                         table.articulation = ArticulationState::Computed(encoded_articulation(
                             input,
-                            table.input.matrices.as_flattened(),
+                            table.matrices.as_flattened(),
                         ));
                     }
                     if let ArticulationState::Computed(encoded) = &table.articulation {
@@ -575,15 +525,15 @@ impl State {
 
     fn keep_connectors(&mut self) -> i32 {
         let mut w = Words::new(&self.words);
-        let Some(input) = read_input(&mut w, &self.floats, &self.models.parts) else {
+        let Some(matrices) = read_matrices(&mut w, &self.floats) else {
             return BAD_STAGING;
         };
-        let Some(connectors) = read_connectors(&mut w, input.part.len()) else {
+        let Some(connectors) = read_connectors(&mut w, matrices.len()) else {
             return BAD_STAGING;
         };
         self.models.table = Some(TableKeep {
             connectors,
-            input,
+            matrices,
             articulation: ArticulationState::Computed(Vec::new()),
         });
         0
@@ -593,22 +543,13 @@ impl State {
         let Some(table) = self.models.table.as_ref() else {
             return MODEL_UNKNOWN;
         };
-        let mut input = table.input.clone();
-        for slot in &mut input.part {
-            if !self
-                .models
-                .parts
-                .get(*slot as usize)
-                .is_some_and(|part| part.has_connectors)
-            {
-                *slot = NO_PART;
-            }
-        }
-        let instances = input.part.len();
-        let Some(slots) = self.words.get(..instances) else {
+        let Some(slots) = self.words.get(..table.matrices.len()) else {
             return BAD_STAGING;
         };
-        let stud_slots = slots.to_vec();
+        let input = ModelInput {
+            part: slots.to_vec(),
+            matrices: table.matrices.clone(),
+        };
         let parts = self.part_tables();
         let studs: Vec<Option<Vec<PartStud>>> =
             self.models.parts.iter().map(|p| p.studs.clone()).collect();
@@ -617,7 +558,6 @@ impl State {
             &studs,
             &self.models.primitives,
             &input,
-            &stud_slots,
             &table.connectors.connectors,
         );
         self.out.clear();
@@ -626,6 +566,10 @@ impl State {
         0
     }
 }
+
+#[cfg(test)]
+#[path = "model_cases.rs"]
+mod cases;
 
 #[cfg(test)]
 mod tests {
@@ -648,7 +592,7 @@ mod tests {
     fn staged_table(state: &mut State) {
         state.floats = vec![-6.0, 0.0, -6.0, 6.0, 4.0, 6.0];
         assert_eq!(state.model(OP_PRIMITIVES, 1, 0, 0), 0);
-        state.words = vec![HAS_CONNECTORS | HAS_STUDS, 1, 1, 0, 0, 2, 0, 0, 0, 0, 0];
+        state.words = vec![HAS_STUDS, 1, 1, 0, 0, 2, 0, 0, 0, 0, 0];
         state.floats = vec![0.0; 6];
         state
             .floats

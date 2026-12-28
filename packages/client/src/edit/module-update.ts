@@ -1,5 +1,7 @@
+import type { PartAsset } from "@brr/catalog";
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
 import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
+import { ownPartFile } from "../bom/part-labels.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { Placeable } from "./placeable.ts";
 
@@ -179,7 +181,11 @@ function moduleTitle(title: string): string | null {
   return named;
 }
 
-function authoredParts(model: Placeable, colored = false): Map<string, number> {
+function authoredParts(
+  model: Placeable,
+  colored = false,
+  ownParts: ReadonlyArray<PartAsset> = [],
+): Map<string, number> {
   const { count, partIndex, matrices } = model.partTransforms;
   const { colorIndex } = model.parts;
   const [vx, vy, vz] = model.credit === null ? NO_SHIFT : moduleIdentity(model.credit).shift;
@@ -192,7 +198,9 @@ function authoredParts(model: Placeable, colored = false): Map<string, number> {
   for (let i = 0; i < count; i++) {
     const o = i * INSTANCE_MATRIX_FLOATS;
     const color = colored ? `:${colorIndex[i] ?? 0}` : "";
-    const key = `${partIndex[i] ?? 0}${color}@${Math.round((matrices[o + MATRIX_X] ?? 0) - sx)},${Math.round(
+    const index = partIndex[i] ?? 0;
+    const part = ownPartFile(ownParts[index]?.id ?? "") ?? index;
+    const key = `${part}${color}@${Math.round((matrices[o + MATRIX_X] ?? 0) - sx)},${Math.round(
       (matrices[o + MATRIX_Y] ?? 0) - sy,
     )},${Math.round((matrices[o + MATRIX_Z] ?? 0) - sz)}`;
     parts.set(key, (parts.get(key) ?? 0) + 1);
@@ -263,8 +271,25 @@ export function sameAsFile(earlier: ModelCredit, fresh: ModelCredit): boolean {
   return fileMatch(moduleIdentity(earlier), moduleIdentity(fresh)) === "same-file";
 }
 
-export function sameBuildAs(earlier: Placeable, fresh: Placeable): boolean {
-  return sameBuild(sharedParts(authoredParts(earlier), authoredParts(fresh)), earlier, fresh);
+function namedAs(earlier: ModuleIdentity, fresh: ModuleIdentity): ModuleMatch | null {
+  return fileMatch(earlier, fresh) ?? titleMatch(earlier, fresh);
+}
+
+export function sameBuildAs(
+  earlier: Placeable,
+  fresh: Placeable,
+  parts: ReadonlyArray<PartAsset>,
+): boolean {
+  const named =
+    earlier.credit !== null &&
+    fresh.credit !== null &&
+    namedAs(moduleIdentity(earlier.credit), moduleIdentity(fresh.credit)) !== null;
+  const ownParts = named ? parts : [];
+  const shared = sharedParts(
+    authoredParts(earlier, false, ownParts),
+    authoredParts(fresh, false, ownParts),
+  );
+  return sameBuild(shared, earlier, fresh);
 }
 
 export interface ModuleUpdate {
@@ -295,24 +320,31 @@ export function moduleUpdatedBy(
   fresh: Placeable,
   placedEarlier: ReadonlyArray<Placeable>,
   catalogOrder: (id: string) => number,
+  parts: ReadonlyArray<PartAsset>,
 ): ModuleUpdate | null {
   const credit = fresh.credit;
   if (credit === null) return null;
   const freshIdentity = moduleIdentity(credit);
-  const freshParts = authoredParts(fresh);
+  let freshParts: Map<string, number> | null = null;
+  let freshFiles: Map<string, number> | null = null;
   const candidates: Candidate[] = [];
   const seen = new Set<string>();
   for (const model of placedEarlier) {
     if (model.id === fresh.id || model.credit === null || seen.has(model.id)) continue;
     seen.add(model.id);
     const identity = moduleIdentity(model.credit);
-    const shared = sharedParts(authoredParts(model), freshParts);
-    const named = fileMatch(identity, freshIdentity) ?? titleMatch(identity, freshIdentity);
-    const built = sameBuild(shared, model, fresh);
+    const named = namedAs(identity, freshIdentity);
+    const shared =
+      named === null
+        ? sharedParts(authoredParts(model), (freshParts ??= authoredParts(fresh)))
+        : sharedParts(
+            authoredParts(model, false, parts),
+            (freshFiles ??= authoredParts(fresh, false, parts)),
+          );
     const match =
       named === "same-file"
         ? named
-        : built
+        : sameBuild(shared, model, fresh)
           ? (named ?? buildMatch(model, fresh, identity, freshIdentity))
           : null;
     if (match === null) continue;

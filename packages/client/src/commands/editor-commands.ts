@@ -1885,6 +1885,8 @@ const TRACK_PREVIEW_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
   "flip-switch",
   "toggle-smart-track",
   "cursor-commit",
+  "cancel",
+  "select-tool",
 ]);
 
 export function trackCommandCanWait(

@@ -292,9 +292,11 @@ impl State {
                 let Some((candidates, layers)) = carry_input(&mut cursor, plugin) else {
                     return BAD_EDITS_STAGING;
                 };
-                brick_layout::carry::carried(&mut worlds, &candidates, &layers).map(|answer| {
-                    out.extend(answer);
-                })
+                brick_layout::carry::carried(checks, &mut worlds, &candidates, &layers).map(
+                    |answer| {
+                        out.extend(answer);
+                    },
+                )
             }
             _ => return BAD_EDITS_OP,
         };

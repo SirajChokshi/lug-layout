@@ -1146,3 +1146,102 @@ it(
   },
   TIMEOUT_MS,
 );
+
+it(
+  "offers the next piece at the end of a line drawn on a table with a finger",
+  async () => {
+    const frames: FrameRequestCallback[] = [];
+    const { editor, backend, container } = await editorAnsweredByMessage(frames);
+    const settled = () => answeredBetweenFrames(editor, frames);
+    container.get(PLAN_SERVICE).drawTable({ minX: -960, minZ: -320, maxX: 960, maxZ: 320 });
+    await settled();
+    await chosen(editor, STRAIGHTS);
+    backend.aim(-800, 0);
+    editor.pointerMove(0, 0);
+    await settled();
+    editor.dragStart(0, 0);
+    backend.aim(160, 0);
+    editor.dragMove(0, 0);
+    await settled();
+    editor.dragEnd(0, 0, 0);
+    editor.pointerLeave(true);
+    await settled();
+    const { track } = editor.snapshot();
+    const offered = { pieces: track?.pieces, goesOn: track?.extend?.continuing };
+    editor.extendTrack("left", 0);
+    await settled();
+
+    expect({ offered, added: editor.snapshot().track?.pieces }).toEqual({
+      offered: { pieces: 3, goesOn: true },
+      added: 4,
+    });
+  },
+  TIMEOUT_MS,
+);
+
+async function yardWithALoop() {
+  const frames: FrameRequestCallback[] = [];
+  const { editor, backend } = await editorAnsweredByMessage(frames);
+  const settled = () => answeredBetweenFrames(editor, frames);
+  const yard = await importUsersBricks(editor, "my-yard.ldr", [
+    "1 72 -800 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    "1 72 -480 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    "1 72 800 0 320 1 0 0 0 1 0 0 0 1 74746.dat",
+  ]);
+  await placeAt(editor, backend, yard, 0, 0);
+  await settled();
+  await chosen(editor, STRAIGHTS);
+  await settled();
+  const [closure] = editor.snapshot().track?.loops.closures ?? [];
+  if (!closure) throw new Error("no loop to close");
+  return { editor, backend, settled, closure };
+}
+
+it(
+  "shows how a loop would close when the engine is still checking the closing track",
+  async () => {
+    const { editor, settled, closure } = await yardWithALoop();
+    editor.previewTrackLoop(closure.key);
+    const waited = editor.layoutWaiting();
+    await settled();
+    const shown = editor.snapshot().track?.loops.previewed;
+    editor.previewTrackLoop(null);
+    await settled();
+
+    expect({ waited, shown, left: editor.snapshot().track?.loops.previewed }).toEqual({
+      waited: true,
+      shown: closure.key,
+      left: null,
+    });
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "keeps a held track piece drawn when the pointer passes over a way to close a loop",
+  async () => {
+    const { editor, backend, settled, closure } = await yardWithALoop();
+    const scene: ISceneBackend = backend;
+    const ghosts = vi.spyOn(scene, "setGhost");
+    const ends = vi.spyOn(scene, "setTrackEnds");
+    const drawn = () => ({
+      ghost: ghosts.mock.lastCall?.[0]?.count ?? 0,
+      ends: ends.mock.lastCall?.[0].map(({ kind }) => kind),
+    });
+    await chosen(editor, "track-piece:ldraw:74746");
+    for (const z of [SECOND_LINE_LDU, closure.from.zLdu]) {
+      backend.aim(closure.from.xLdu, z);
+      editor.pointerMove(0, 0);
+      await settled();
+    }
+    const held = drawn();
+    editor.previewTrackLoop(closure.key);
+    editor.previewTrackLoop(null);
+    await settled();
+
+    expect(held.ghost).toBe(1);
+    expect(held.ends).toContain("target");
+    expect(drawn()).toEqual(held);
+  },
+  TIMEOUT_MS,
+);

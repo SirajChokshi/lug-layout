@@ -1,9 +1,11 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::edit_checks::{EditError, EditWorlds};
+use crate::bodies::BodyWorld;
+use crate::edit_checks::{EditChecks, EditError, EditWorlds};
 use crate::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
 
 const AREA_EPSILON: f64 = 1e-6;
+const TABLE_TOP: i32 = 0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CarryItem {
@@ -127,23 +129,46 @@ fn layer_contacts(worlds: &EditWorlds<'_>, layer: &CarryLayer) -> (Vec<i32>, Vec
     (under, above)
 }
 
+#[derive(Default)]
+struct Resting {
+    under: FxHashMap<i32, Vec<i32>>,
+}
+
+impl Resting {
+    fn under(&mut self, bodies: &BodyWorld, owner: i32) -> &[i32] {
+        self.under
+            .entry(owner)
+            .or_insert_with(|| bodies.resting_under(owner))
+    }
+
+    fn stands_on(&mut self, bodies: &BodyWorld, owner: i32) -> Vec<CarryItem> {
+        let under = self.under(bodies, owner).to_vec();
+        under
+            .into_iter()
+            .filter(|&holder| !self.under(bodies, holder).contains(&owner))
+            .map(CarryItem::Model)
+            .collect()
+    }
+}
+
+fn raised(bodies: &BodyWorld, owner: i32) -> bool {
+    bodies.volumes.index.lowest_of(owner) > Some(TABLE_TOP)
+}
+
 pub fn carried(
+    checks: &mut EditChecks,
     worlds: &mut EditWorlds<'_>,
     candidates: &[CarryItem],
     layers: &[CarryLayer],
 ) -> Result<Vec<u32>, EditError> {
     let mut holders: FxHashMap<CarryItem, Vec<CarryItem>> = FxHashMap::default();
     let moving: FxHashSet<CarryItem> = candidates.iter().copied().collect();
+    let mut resting = Resting::default();
 
     for &candidate in candidates {
         if let CarryItem::Model(owner) = candidate {
             if worlds.bodies.holds(owner) {
-                let found = worlds
-                    .bodies
-                    .resting_under(owner)
-                    .into_iter()
-                    .map(CarryItem::Model)
-                    .collect::<Vec<_>>();
+                let found = resting.stands_on(worlds.bodies, owner);
                 holders.entry(candidate).or_default().extend(found);
             }
         }
@@ -171,61 +196,113 @@ pub fn carried(
         supported_layers.push(under);
     }
 
-    if !connector_layers.is_empty() {
-        for &candidate in candidates {
-            let CarryItem::Model(owner) = candidate else {
-                continue;
-            };
-            if !worlds.bodies.holds(owner) {
-                continue;
+    let mut mates: FxHashMap<CarryItem, Vec<(CarryItem, bool)>> = FxHashMap::default();
+    for &candidate in candidates {
+        let CarryItem::Model(owner) = candidate else {
+            continue;
+        };
+        let placed = worlds.solver.placed_at(owner);
+        let Some(at) = placed.filter(|_| worlds.bodies.holds(owner)) else {
+            continue;
+        };
+        let mut partners: Vec<(i32, bool)> = Vec::new();
+        worlds.solver.mating(at.part, at.pose, |partner, holding| {
+            partners.push((partner, holding));
+        })?;
+        let lain_on = checks.stud_top_holders(worlds, owner);
+        let under = holders.entry(candidate).or_default();
+        under.extend(
+            lain_on
+                .iter()
+                .filter(|&&holder| worlds.bodies.holds(holder))
+                .map(|&holder| CarryItem::Model(holder)),
+        );
+        for &(partner, holding) in &partners {
+            if worlds.bodies.holds(partner) {
+                let joined = (CarryItem::Model(partner), holding);
+                mates.entry(candidate).or_default().push(joined);
             }
-            let Some(at) = worlds.solver.placed_at(owner) else {
-                continue;
-            };
-            let mut partners = Vec::new();
-            worlds
-                .solver
-                .mating(at.part, at.pose, |partner, _| partners.push(partner))?;
-            for partner in partners {
-                if let Some(indices) = connector_layers.get(&partner) {
-                    for &index in indices {
-                        if !supported_layers[index].contains(&owner) {
-                            holders
-                                .entry(candidate)
-                                .or_default()
-                                .push(CarryItem::Layer(index));
-                        }
-                    }
-                }
+        }
+        for holder in partners.iter().map(|(partner, _)| partner).chain(lain_on) {
+            under.extend(
+                connector_layers
+                    .get(holder)
+                    .into_iter()
+                    .flatten()
+                    .filter(|&&index| !supported_layers[index].contains(&owner))
+                    .map(|&index| CarryItem::Layer(index)),
+            );
+        }
+    }
+
+    for &candidate in candidates {
+        if let CarryItem::Model(owner) = candidate {
+            let under = holders.entry(candidate).or_default();
+            if under.is_empty() && raised(worlds.bodies, owner) {
+                let beside = resting.under(worlds.bodies, owner);
+                under.extend(beside.iter().copied().map(CarryItem::Model));
             }
         }
     }
 
+    let grounded = |item: &CarryItem| match *item {
+        CarryItem::Model(owner) => !raised(worlds.bodies, owner),
+        CarryItem::Layer(_) | CarryItem::Free => true,
+    };
     let mut dependents: FxHashMap<CarryItem, Vec<CarryItem>> = FxHashMap::default();
+    let mut held: FxHashMap<CarryItem, Vec<CarryItem>> = FxHashMap::default();
     let mut stays: FxHashSet<CarryItem> = FxHashSet::default();
-    let mut pending = Vec::new();
+    let mut left = Vec::new();
     for &candidate in candidates {
-        for &holder in holders.get(&candidate).into_iter().flatten() {
-            if holder == candidate {
-                continue;
-            }
+        let under = holders.get(&candidate).into_iter().flatten();
+        for &holder in under.filter(|&&holder| holder != candidate) {
             dependents.entry(holder).or_default().push(candidate);
-            if !moving.contains(&holder) && stays.insert(candidate) {
-                pending.push(candidate);
+            held.entry(holder).or_default().push(candidate);
+            if !moving.contains(&holder) {
+                left.push(candidate);
+            }
+        }
+        for &(partner, holding) in mates.get(&candidate).into_iter().flatten() {
+            if holding {
+                held.entry(partner).or_default().push(candidate);
             }
         }
     }
-    while let Some(held) = pending.pop() {
-        for &above in dependents.get(&held).into_iter().flatten() {
-            if stays.insert(above) {
-                pending.push(above);
-            }
+    loop {
+        spread(left, &dependents, &mut stays);
+        let mut goes = stays.clone();
+        let from = candidates.iter().filter(|item| !stays.contains(item));
+        spread(from.copied().filter(grounded).collect(), &held, &mut goes);
+        left = candidates
+            .iter()
+            .copied()
+            .filter(|candidate| {
+                let mut joined = mates.get(candidate).into_iter().flatten();
+                !goes.contains(candidate)
+                    && joined
+                        .any(|(partner, _)| !moving.contains(partner) || stays.contains(partner))
+            })
+            .collect();
+        if left.is_empty() {
+            break;
         }
     }
     Ok(candidates
         .iter()
         .map(|candidate| u32::from(!stays.contains(candidate)))
         .collect())
+}
+
+fn spread(
+    mut from: Vec<CarryItem>,
+    along: &FxHashMap<CarryItem, Vec<CarryItem>>,
+    reached: &mut FxHashSet<CarryItem>,
+) {
+    while let Some(item) = from.pop() {
+        if reached.insert(item) {
+            from.extend(along.get(&item).into_iter().flatten());
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -268,30 +345,54 @@ pub fn tables_holding(
         if carrying && standing.is_empty() {
             standing.extend(subject.fallback);
         }
-        let meeting = |inset: f64| -> Vec<u32> {
-            tables
+        let meets =
+            |r: &PlanRect, t: &PlanRect| r[0] < t[2] && t[0] < r[2] && r[1] < t[3] && t[1] < r[3];
+        let mut touched: Vec<(usize, Vec<PlanRect>)> = Vec::new();
+        for (index, table) in tables.iter().enumerate() {
+            let on: Vec<_> = standing
                 .iter()
-                .enumerate()
-                .filter(|&(index, t)| {
-                    standing.iter().any(|r| {
-                        r[0] < t[2] - inset
-                            && t[0] + inset < r[2]
-                            && r[1] < t[3] - inset
-                            && t[1] + inset < r[3]
-                    }) || subject.covered_tables.contains(&index)
+                .copied()
+                .filter(|r| meets(r, table))
+                .collect();
+            if !on.is_empty() || subject.covered_tables.contains(&index) {
+                touched.push((index, on));
+            }
+        }
+        let alone: Vec<usize> = touched
+            .iter()
+            .map(|&(index, _)| index)
+            .filter(|&index| {
+                touched.iter().all(|(other, on)| {
+                    index == *other
+                        || carrying
+                            && !subject.covered_tables.contains(other)
+                            && barely_past(tables[index], tables[*other], on, overhang_ldu)
                 })
-                .map(|(index, _)| index as u32)
-                .collect()
-        };
-        let mut held = Vec::new();
-        if carrying && overhang_ldu > 0.0 {
-            held = meeting(overhang_ldu);
+            })
+            .collect();
+        if let [index] = alone[..] {
+            out.extend([1, index as u32]);
+        } else {
+            out.push(touched.len() as u32);
+            out.extend(touched.iter().map(|&(index, _)| index as u32));
         }
-        if held.is_empty() {
-            held = meeting(0.0);
-        }
-        out.push(held.len() as u32);
-        out.extend(held);
     }
     out
+}
+
+fn barely_past(beside: PlanRect, table: PlanRect, standing: &[PlanRect], slack: f64) -> bool {
+    let mut deepest = f64::NEG_INFINITY;
+    for d in 0..2 {
+        let after = beside[d + 2] <= table[d];
+        if after || table[d + 2] <= beside[d] {
+            for r in standing {
+                deepest = deepest.max(if after {
+                    r[d + 2] - table[d]
+                } else {
+                    table[d + 2] - r[d]
+                });
+            }
+        }
+    }
+    deepest > f64::NEG_INFINITY && deepest <= slack
 }

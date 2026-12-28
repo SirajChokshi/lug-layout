@@ -15428,6 +15428,82 @@ describe("a member's own module in the library", () => {
     expect(shown()).toEqual({ ...newEverywhere, library: [`new: ${plain}`, `old: ${second}`] });
   }, 240_000);
 
+  it("renames a copy with a piece taken out, and that piece, along with their module when its update takes the plain name, and gives the old names back on undo", async () => {
+    const { editor, backend, container } = await startModuleEditor();
+    const plans = container.get(PLAN_SERVICE);
+    const inPieces = (...added: ReadonlyArray<string>) =>
+      new TextEncoder().encode(
+        [
+          `0 FILE ${MODULE_FILE}`,
+          `0 Name: ${MODULE_FILE}`,
+          "0 Author: Alice Example",
+          `0 !LICENSE ${CC_BY_4}`,
+          "1 16 0 0 0 1 0 0 0 1 0 0 0 1 south-shed.ldr",
+          "1 16 0 0 0 1 0 0 0 1 0 0 0 1 north-shed.ldr",
+          ...added,
+          "0 FILE south-shed.ldr",
+          BRICK_SOUTH,
+          "0 FILE north-shed.ldr",
+          BRICK_NORTH,
+          "",
+        ].join("\n"),
+      );
+    const old = await importUserFile(editor, MODULE_FILE, inPieces());
+    const place = placer(editor, backend);
+    await place(old, 0, 0);
+    await place(old, 400, 0);
+    editor.chooseItem(null);
+    backend.aim(400, 0);
+    editor.click(0, 0, 0);
+    const primary = editor.snapshot().selection?.primary;
+    const [piece] = primary?.kind === "model" ? (primary.assembly?.children ?? []) : [];
+    editor.selectInAssembly(piece?.node ?? -1);
+    expect(await editor.takeOutSelected(0)).toBe(true);
+    const { planId } = plans.drawTable({ minX: -320, minZ: -640, maxX: 960, maxZ: 20 });
+    const shown = () => {
+      editor.selectAll();
+      const labels = editor.snapshot().selection?.members.map(({ label }) => label) ?? [];
+      return {
+        labels: labels.toSorted(),
+        warned: plans
+          .issues(planId)
+          .flatMap(({ rule, message }) =>
+            rule === "fit" ? [message.split(/ \((?:on|outside|in) /u)[0]] : [],
+          )
+          .toSorted(),
+      };
+    };
+    const before = shown();
+    editor.selectPlacements([]);
+    const updated = await importUserFile(editor, MODULE_FILE, inPieces(BRICK_ON_SOUTH));
+    editor.replacePlacedCopies(updated, 0);
+    const after = shown();
+    const world = editor.snapshot().world?.id ?? "";
+    expect(await editor.saveWorld()).toBe(true);
+    expect(await editor.newWorld("Second")).toBe(true);
+    expect(await editor.openWorld(world)).toBe(true);
+    await vi.waitFor(() => expect(editor.snapshot().opening).toBeNull());
+    const reopened = shown();
+    editor.undo(0);
+    const undone = shown();
+
+    const second = `${MODULE_FILE} (2) · Alice Example`;
+    const plain = {
+      labels: [`South-shed (${MODULE_FILE})`, MODULE_FILE, MODULE_FILE],
+      warned: [`South-shed (${MODULE_FILE})`, MODULE_FILE],
+    };
+    const renamed = {
+      labels: [`South-shed (${second})`, MODULE_FILE, second],
+      warned: [`South-shed (${second})`, MODULE_FILE],
+    };
+    expect({ before, after, reopened, undone }).toEqual({
+      before: plain,
+      after: renamed,
+      reopened: renamed,
+      undone: plain,
+    });
+  }, 240_000);
+
   it("keeps a model removed from one world in the other worlds that keep it, on this device and in the open session", async () => {
     const { editor } = await startModuleEditor();
     const item = await importUserFile(
@@ -15450,6 +15526,58 @@ describe("a member's own module in the library", () => {
     expect({ inSecond, inFirst: listed() }).toEqual({ inSecond: false, inFirst: true });
   }, 240_000);
 });
+
+async function fenceEditor() {
+  const { editor, backend, container } = await startModuleEditor();
+  const notices = container.get(NOTICES);
+  const updates = () =>
+    notices.notices().filter((notice) => notice.action?.name === "update-placed-copies");
+  const put = placer(editor, backend);
+  return {
+    editor,
+    offers: () => updates().map((notice) => `${notice.text} [${notice.action?.label}]`),
+    accept: () => updates()[0]?.action?.run(0),
+    placeAt: async (item: string, x: number) => {
+      await put(item, x, 0);
+      editor.chooseItem(null);
+    },
+    fence: (
+      name: string,
+      panelHeight: number,
+      {
+        title = name,
+        panels = [-60, -20, 20, 60],
+        also = [],
+      }: {
+        readonly title?: string;
+        readonly panels?: ReadonlyArray<number>;
+        readonly also?: ReadonlyArray<string>;
+      } = {},
+    ) =>
+      importUserFile(
+        editor,
+        name,
+        userPartFile(
+          name,
+          [
+            BRICK_SOUTH,
+            ...panels.map((x) => `1 16 ${x} -24 60 1 0 0 0 1 0 0 0 1 my-panel.dat`),
+            ...also,
+          ],
+          [
+            {
+              name: "my-panel.dat",
+              lines: [
+                `1 16 0 0 0 20 0 0 0 ${panelHeight} 0 0 0 20 box5.dat`,
+                "1 16 0 0 0 1 0 0 0 1 0 0 0 1 stud.dat",
+              ],
+            },
+          ],
+          title,
+        ),
+      ),
+  };
+}
 
 describe("replacing a module after the first attempt", () => {
   it("keeps the replace offer in the toast for the copies a replace left as they were, says where each stands in studs and which copy it would overlap, and replaces the rest once they're moved clear", async () => {
@@ -15857,6 +15985,57 @@ describe("replacing a module after the first attempt", () => {
         .map((notice) => notice.text),
     ).toEqual(["quay.ldr is built like harbour-wall.ldr on the layout."]);
   }, 120_000);
+
+  describe("whose own part was revised", () => {
+    it("offers to update the placed copies of a renamed file, and not of another file with an own part of that name", async () => {
+      const { editor, offers, accept, placeAt, fence } = await fenceEditor();
+      await placeAt(await fence("fence-v1.mpd", 24), 0);
+      await fence("harbour-wall.mpd", 16);
+      const afterOther = offers();
+      const second = await fence("fence-v2.mpd", 8);
+      const afterRevised = offers();
+      accept();
+
+      expect({
+        afterOther,
+        afterRevised,
+        placed: Object.fromEntries(editor.placedModels),
+      }).toEqual({
+        afterOther: [],
+        afterRevised: [
+          "fence-v2.mpd is a renamed new version of fence-v1.mpd. [Update 1 placed copy]",
+        ],
+        placed: { [second]: 1 },
+      });
+    }, 120_000);
+
+    it("offers the placed file that keeps the most parts when two share the new file's title", async () => {
+      const { offers, placeAt, fence } = await fenceEditor();
+      const title = "Garden fence";
+      await placeAt(await fence("long-fence.mpd", 24, { title }), 0);
+      const gate = { title, panels: [-60, -20], also: [BRICK_NORTH] };
+      await placeAt(await fence("fence-gate.mpd", 24, gate), 320);
+      await fence("printed-fence.mpd", 8, { title });
+
+      expect(offers()).toEqual([
+        "printed-fence.mpd has the same title as long-fence.mpd by lug-layout test on the layout. [Update 1 placed copy]",
+      ]);
+    }, 120_000);
+
+    it("leaves an older version out of an offer made for its build alone", async () => {
+      const { offers, placeAt, fence } = await fenceEditor();
+      const first = await fence("fence-v1.mpd", 24);
+      await placeAt(await fence("fence-v2.mpd", 8), 0);
+      await fence("harbour-wall.mpd", 8, { also: [BRICK_NORTH] });
+      const forTheSecond = offers();
+      await placeAt(first, 320);
+
+      expect({ forTheSecond, withTheFirst: offers() }).toEqual({
+        forTheSecond: [expect.stringMatching(/ fence-v2\.mpd.*\[Update 1 placed copy\]$/u)],
+        withTheFirst: [expect.stringMatching(/ fence-v2\.mpd.*\[Update 1 placed copy\]$/u)],
+      });
+    }, 120_000);
+  });
 
   it("shows no update notice in a read-only world another tab holds", async () => {
     const locks = new HeldElsewhereLocks();
@@ -22960,6 +23139,115 @@ it("places a piece where it was clicked though the pointer moved on before the l
 
   expect(later).toEqual(atOnce);
   expect(atOnce).toEqual({ placed: true, poses: [`${BASEPLATE} 0,0 y0`], hover: 2000, held: null });
+}, 120_000);
+
+it("keeps a stroke whose Escape comes before the layout worker's answer, and lets go of its end as Escape after the stroke does", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, container } = started;
+    editor.chooseItem(TRACK_ITEM_ID);
+    editor.setTrackBuildPiers(false);
+    await workerAnswers(started);
+    dragTrack(editor, backend, [-32 * STUD, 0], [32 * STUD, 0]);
+    pressKey(container.get(INPUT_CONTROLLER), "Escape");
+    await workerAnswers(started);
+    const { mode, track, history } = editor.snapshot();
+    const continuing = track?.extend?.continuing ?? false;
+    return { mode, laid: track?.pieces, continuing, undo: history.undo };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({ mode: "track", laid: 4, continuing: false, undo: "lay-track" });
+}, 120_000);
+
+it("shows the way round a wall while the pointer holds still at the end of a stroke, though the layout worker answers later", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend, placeAt } = started;
+    const bricks = Array.from(
+      { length: 21 },
+      (_, k) => `1 4 0 -24 ${(2 * k - 20) * STUD} 1 0 0 0 1 0 0 0 1 3001.dat`,
+    );
+    const wall = await importUserFile(editor, "my-wall.ldr", userRoadFile("my-wall.ldr", bricks));
+    await placeAt(wall, 48 * STUD, 40 * STUD);
+    editor.chooseItem(TRACK_ITEM_ID);
+    editor.setTrackBuildPiers(false);
+    dragTrack(editor, backend, [-48 * STUD, 0], [0, 0]);
+    await workerAnswers(started);
+    editor.dropTrackEnd();
+    dragTrack(editor, backend, [144 * STUD, 80 * STUD], [96 * STUD, 80 * STUD]);
+    await workerAnswers(started);
+    editor.dropTrackEnd();
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    await workerAnswers(started);
+    for (let step = 1; step <= 20; step++) {
+      backend.aim(((96 * step) / 20) * STUD, 4 * step * STUD);
+      editor.dragMove(0, 0);
+      await started.frame();
+    }
+    await workerAnswers(started);
+    for (let turn = 0; turn < 200; turn++) await started.frame();
+    await workerAnswers(started);
+    const drag = editor.snapshot().track?.drag;
+    return { closure: drag?.closure, pieces: drag?.pieces, blocked: drag?.blocked?.code ?? null };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({ closure: "exact", pieces: 25, blocked: null });
+}, 180_000);
+
+it("lays nothing more on the next press once a gap is closed, though the layout worker answers later", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend } = started;
+    editor.chooseItem(TRACK_ITEM_ID);
+    editor.setTrackBuildPiers(false);
+    for (const side of [-1, 1]) {
+      dragTrack(editor, backend, [side * 16 * STUD, 0], [side * 48 * STUD, 0]);
+      await workerAnswers(started);
+      editor.dropTrackEnd();
+    }
+    await vi.waitFor(async () => {
+      await workerAnswers(started);
+      expect(editor.snapshot().track?.loops?.closures).not.toHaveLength(0);
+    });
+    backend.aim(-16 * STUD, 0);
+    editor.pointerMove(0, 0);
+    const laid: Array<number | undefined> = [];
+    for (let press = 0; press < 3; press++) {
+      editor.extendTrack(null, 0);
+      await workerAnswers(started);
+      laid.push(editor.snapshot().track?.pieces);
+    }
+    return { laid };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({ laid: [6, 6, 7] });
+}, 120_000);
+
+it("re-arms the end an undone piece grew from though the undo comes before the layout worker's answer, so the next key lays on", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, backend } = started;
+    editor.chooseItem(TRACK_ITEM_ID);
+    editor.setTrackBuildPiers(false);
+    await workerAnswers(started);
+    dragTrack(editor, backend, [-16 * STUD, 40 * STUD], [16 * STUD, 40 * STUD]);
+    await workerAnswers(started);
+    dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+    await workerAnswers(started);
+    editor.extendTrack("straight", 0);
+    await workerAnswers(started);
+    editor.extendTrack("straight", 0);
+    editor.undo(0);
+    await workerAnswers(started);
+    const armed = armedEnd(editor);
+    editor.extendTrack("left", 0);
+    await workerAnswers(started);
+    return { armed, laid: editor.dump().laidTrack.length, last: lastLaidStuds(editor) };
+  });
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toMatchObject({ armed: { continuing: true }, laid: 6 });
 }, 120_000);
 
 it("takes a figure out of a builder's own file through a layout worker that answers over a message channel: the take-out waits for the worker's answers, then stands the figure and the rest where the file stood as one undo step", async () => {
@@ -33657,6 +33945,62 @@ it("says what a selected model is joined to, from the mates the ghost reads and 
         "2 pin holes line up flush with North yard, 2 pins go in",
         "track joins at 1 of 2 ends · North yard",
       ],
+    },
+  });
+}, 180_000);
+
+const columnsOf = (poses: ReadonlyArray<string>) =>
+  poses.map((pose) => Number(pose.split(" ")[1])).toSorted((a, b) => a - b);
+
+it("takes my own MILS straights along with their table, with the pins that join them, whether they stand alone or are pinned to one on the next table, which stays with the pins at the seam", async () => {
+  const { editor, backend, container } = await startMilsEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const straight = await milsModule(editor, MY_MILS_STRAIGHT);
+  const placeNow = placer(editor, backend);
+  const place = async (x: number) => {
+    await placeNow(straight, x, 480);
+    await queueSettled(editor);
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  };
+  await place(320);
+  await place(960);
+  editor.chooseItem(null);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+  plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 1280 });
+  const measured = () =>
+    vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const drag = async () => {
+    await measured();
+    const before = layoutState(editor).poses;
+    editor.setTableTool(true);
+    backend.aim(640, 1120);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    backend.aim(640, 1760);
+    editor.dragMove(0, 0);
+    editor.dragEnd(0, 0, 0);
+    const after = layoutState(editor).poses;
+    const moved = before.filter((pose) => after.includes(shiftedLayoutPose(pose, 0, 640)));
+    const stayed = before.filter((pose) => after.includes(pose));
+    const { headline, detail } = saidLast(container.get(OUTCOMES)) ?? {};
+    editor.undo(0);
+    return { moved: columnsOf(moved), stayed: columnsOf(stayed), headline, detail };
+  };
+
+  const alone = await drag();
+  await place(1600);
+  editor.chooseItem(null);
+  const pinnedAcross = await drag();
+
+  const moved = [320, 640, 640, 640, 640, 960];
+  const headline = "Moved 6 pieces and 1 table";
+  expect({ alone, pinnedAcross }).toEqual({
+    alone: { moved, stayed: [], headline, detail: null },
+    pinnedAcross: {
+      moved,
+      stayed: [1280, 1280, 1280, 1280, 1600],
+      headline,
+      detail: "opens 1 join with track that stays; unjoins from 5 models that stay",
     },
   });
 }, 180_000);
@@ -62962,11 +63306,12 @@ function userPartFile(
   name: string,
   placements: ReadonlyArray<string>,
   parts: ReadonlyArray<{ readonly name: string; readonly lines: ReadonlyArray<string> }>,
+  title = `${name}, a user's own model`,
 ): Uint8Array {
   return new TextEncoder().encode(
     [
       `0 FILE ${name}`,
-      `0 ${name}, a user's own model`,
+      `0 ${title}`,
       `0 Name: ${name}`,
       "0 Author: lug-layout test",
       `0 !LICENSE ${CC_BY_4}`,

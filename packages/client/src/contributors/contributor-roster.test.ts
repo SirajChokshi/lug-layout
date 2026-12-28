@@ -70,3 +70,17 @@ it("gives an arriving builder whose colour a builder here already has the next c
     again: [{ 0: 1 }, { 0: 2, 1: 3 }],
   });
 });
+
+it("says an inventory file is too long for a world, by name, and keeps the inventory the builder had", () => {
+  const roster = new ContributorRoster();
+  roster.restore([{ id: 4, name: "Bob", color: BLUE }]);
+  roster.setInventory(4, { name: "bob.csv", csv: "Part,Color,Quantity\n3001,4,2\n" });
+  const everyPart = "Part,Color,Quantity\n".concat("3001,4,2\n".repeat(120_000));
+
+  const issues = roster.setInventory(4, { name: "all-parts.csv", csv: everyPart });
+
+  expect(issues.map((issue) => issue.message)).toEqual([
+    "all-parts.csv is too long to keep with this world: an inventory holds up to 1,000,000 characters",
+  ]);
+  expect(roster.contributor(4)?.inventory?.name).toBe("bob.csv");
+});

@@ -2057,6 +2057,7 @@ function withLaterCopies(
   models: ReadonlyArray<PlacedModel>,
   catalog: ReadonlyArray<CatalogItemView>,
   fresh: Placeable | null,
+  parts: ReadonlyArray<PartAsset>,
 ): ModuleUpdateView {
   const known = (id: string) =>
     id === standing.item || standing.earlier.includes(id) || standing.declined.includes(id);
@@ -2095,7 +2096,7 @@ function withLaterCopies(
       declined.push(id);
       continue;
     }
-    if (sameAsFile(credit, fresh.credit) || sameBuildAs(placeable, fresh)) later.push(id);
+    if (sameAsFile(credit, fresh.credit) || sameBuildAs(placeable, fresh, parts)) later.push(id);
     else declined.push(id);
   }
   if (later.length === 0 && declined.length === 0) return standing;
@@ -3562,6 +3563,12 @@ interface LiftedClick {
 
 const NO_REFILL_REQUESTS: ReadonlyArray<PlacementRequest> = [];
 const THINNEST_PLATES = 1;
+
+function sameMembers(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const member of a) if (!b.has(member)) return false;
+  return true;
+}
 
 function sameLifted(a: LiftedModels, b: LiftedModels): boolean {
   if (a.size !== b.size) return false;
@@ -6225,7 +6232,8 @@ export class Editor implements IEditor, IEditedWorld {
   private leftHeld: GroupEdit | null = null;
   private leftTargets: ReadonlyArray<PlacementPose> | null = null;
   private readonly liftWithdrawn = new Set<number>();
-  private readonly checkTrackSkip: ScratchTrackSkip = { moving: new Set(), owners: new Set() };
+  private readonly liftSkipScratch: ScratchTrackSkip = { moving: new Set(), owners: new Set() };
+  private liftSkip = NO_TRACK_SKIP;
   private modelInsert: {
     readonly pose: LatticePose;
     readonly replaces: ReadonlyArray<number>;
@@ -8069,7 +8077,12 @@ export class Editor implements IEditor, IEditedWorld {
       .map(({ placeable }) => placeable)
       .filter((placeable) => wholeImport(placeable.id));
     const order = this.state.catalog;
-    return moduleUpdatedBy(fresh, earlier, (id) => order.findIndex((entry) => entry.id === id));
+    return moduleUpdatedBy(
+      fresh,
+      earlier,
+      (id) => order.findIndex((entry) => entry.id === id),
+      this.catalog.parts(),
+    );
   }
 
   private olderCopies(earlier: ReadonlyArray<string>): ReadonlyArray<PlacedModel> {
@@ -8122,7 +8135,9 @@ export class Editor implements IEditor, IEditedWorld {
     const freshRef = standing === null ? null : this.catalog.itemRefId(standing.item);
     const fresh = freshRef === null ? null : (this.catalog.placeables()[freshRef] ?? null);
     this.shownModuleUpdate = moduleUpdateNow(
-      standing === null ? null : withLaterCopies(standing, this.placed.models(), catalog, fresh),
+      standing === null
+        ? null
+        : withLaterCopies(standing, this.placed.models(), catalog, fresh, this.catalog.parts()),
       this.shownPlacedModels,
     );
   }
@@ -12794,6 +12809,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (this.tracks.layOutcome() !== outcome) return;
       this.tracks.finishLay(lay, change);
       this.update(this.tracks.view());
+      this.repaintTrackPreview();
     });
   }
 
@@ -21890,7 +21906,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (!drawing) return null;
     const held = this.probedTrack(drawing, placeable, x, z, rot, yPlates);
     if (held === null) return null;
-    const skipped = skip ?? this.trackSkip(NO_PIECES, exempt, this.checkTrackSkip);
+    const skipped = skip ?? this.liftedTrackSkip(exempt);
     this.trackWorld.ensureObstacles();
     const ask = this.trackAsk;
     ask.drawing = drawing;
@@ -22063,6 +22079,15 @@ export class Editor implements IEditor, IEditedWorld {
       if (model && exempt.has(model)) owners.add(index);
     }
     return into;
+  }
+
+  private liftedTrackSkip(lifted: ReadonlySet<PlacedModel>): TrackSkip {
+    if (lifted.size === 0) return NO_TRACK_SKIP;
+    const { moving, owners } = this.trackSkip(NO_PIECES, lifted, this.liftSkipScratch);
+    const kept = this.liftSkip;
+    if (sameMembers(kept.moving, moving) && sameMembers(kept.owners, owners)) return kept;
+    this.liftSkip = { moving: new Set(moving), owners: new Set(owners) };
+    return this.liftSkip;
   }
 
   private poseSolids(placeable: Placeable): void {
@@ -22887,7 +22912,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private selectablePiece(placement: number): boolean {
     const track = this.trackWorld.drawing();
-    if (!track) return false;
+    if (!track || placement >= track.pieceCount) return false;
     const table = this.layers.table();
     const layer = track.pieceLayer(placement);
     if (table.isHidden(layer) || table.isLocked(layer)) return false;
@@ -27933,6 +27958,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   moveSelectionToLayer(layer: number, eventTimeMs: number): void {
+    this.settleEdit(() => this.moveSelectionToLayerNow(layer, eventTimeMs));
+  }
+
+  private moveSelectionToLayerNow(layer: number, eventTimeMs: number): void {
     if (this.state.readOnly || this.gesture || this.state.mode !== "select") return;
     if (this.refusedForChild("move")) return;
     const target = this.layers.table().layer(layer);
@@ -27990,20 +28019,26 @@ export class Editor implements IEditor, IEditedWorld {
     const movedSet = new Set(moved);
     const table = this.layers.table();
     const partners = new Set<number>();
-    return this.placed.models().flatMap((pin) => {
-      if (movedSet.has(pin.placement) || pin.handle.group !== null || !this.isBridge(pin))
-        return [];
-      if (table.isHidden(pin.handle.layer) || table.isLocked(pin.handle.layer)) return [];
+    const models = this.placed.models();
+    const joining: PlacementRef[] = [];
+    this.eachTogether(models.length, (index) => {
+      const pin = models[index];
+      if (!pin || movedSet.has(pin.placement) || pin.handle.group !== null || !this.isBridge(pin))
+        return;
+      if (table.isHidden(pin.handle.layer) || table.isLocked(pin.handle.layer)) return;
       const id = this.searchIds.get(pin.id);
-      if (id === undefined) return [];
+      if (id === undefined) return;
       partners.clear();
       this.search.matedPartners(id, partners);
       for (const partner of partners) {
         const mate = this.searchModels.get(partner);
-        if (mate && movedSet.has(mate.placement)) return [pin.placement];
+        if (mate && movedSet.has(mate.placement)) {
+          joining.push(pin.placement);
+          return;
+        }
       }
-      return [];
     });
+    return joining;
   }
 
   private moveToLayerRefusal(

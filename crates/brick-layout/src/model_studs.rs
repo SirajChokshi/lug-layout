@@ -3,7 +3,7 @@ use brick_math::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
 use brick_math::zeta16::js_round;
 use rustc_hash::FxHashMap;
 
-use crate::model_connectors::{Transform, FREE_AXIS, NO_PART, TRANSFORM_FLOATS};
+use crate::model_connectors::{Transform, FREE_AXIS, TRANSFORM_FLOATS};
 use crate::model_volumes::{high_sixteenths, low_sixteenths, to_int32};
 
 pub const AXIS_FREE: i8 = FREE_AXIS;
@@ -286,14 +286,12 @@ pub fn build_studs(
     part_studs: &[Option<Vec<PartStud>>],
     primitives: &[StudBox],
     input: &ModelInput,
-    stud_slots: &[u32],
     model: &[ModelConnector],
 ) -> ModelStuds {
     let mut by_part: FxHashMap<u32, PartLines> = FxHashMap::default();
     let mut out = ModelStuds::default();
     for (i, &p) in input.part.iter().enumerate() {
-        let stud_slot = stud_slots.get(i).copied().unwrap_or(NO_PART);
-        let Some(Some(studs)) = part_studs.get(stud_slot as usize) else {
+        let Some(Some(studs)) = part_studs.get(p as usize) else {
             continue;
         };
         for (s, stud) in studs.iter().enumerate() {
@@ -308,15 +306,9 @@ pub fn build_studs(
             {
                 continue;
             }
-            let table = (p != NO_PART).then(|| parts.get(p as usize)).flatten();
-            let lines = by_part.entry(stud_slot).or_insert_with(|| match table {
-                Some(table) => part_lines(studs, table, primitives),
-                None => PartLines {
-                    male: vec![NO_CONNECTOR; studs.len()],
-                    line_start: vec![0; studs.len() + 1],
-                    line_connector: Vec::new(),
-                },
-            });
+            let lines = by_part
+                .entry(p)
+                .or_insert_with(|| part_lines(studs, &parts[p as usize], primitives));
             let male = lines.male.get(s).copied().unwrap_or(NO_CONNECTOR);
             let mates = axis != AXIS_FREE && male != NO_CONNECTOR;
             let instance = i as u32;
@@ -406,7 +398,7 @@ mod tests {
             connector: 0,
         };
         let model = vec![exposed(0, [160, 0, 160]), exposed(1, [320, 0, 0])];
-        let built = build_studs(&parts, &studs, &[STUD], &input, &[0, 0], &model);
+        let built = build_studs(&parts, &studs, &[STUD], &input, &model);
         assert_eq!(
             built.studs,
             vec![ModelStud {
@@ -426,7 +418,7 @@ mod tests {
             part: vec![0],
             matrices: vec![ON_ITS_SIDE],
         };
-        let built = build_studs(&parts, &studs, &[STUD], &input, &[0], &[]);
+        let built = build_studs(&parts, &studs, &[STUD], &input, &[]);
         assert!(built.studs.is_empty());
         assert_eq!(built.line_start, vec![0]);
     }
