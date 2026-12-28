@@ -895,57 +895,93 @@ fn plan_tables(input: &PlanInput, words: &[u32], floats: &[f64]) -> Option<Vec<u
     ))
 }
 
+fn cover_of(tables: &[PlanRect]) -> Cover {
+    Cover::new(
+        tables
+            .iter()
+            .map(|table| CoverRect {
+                min_x: table.min_x,
+                min_z: table.min_z,
+                max_x: table.max_x,
+                max_z: table.max_z,
+            })
+            .collect(),
+    )
+}
+
+struct Footing<'a> {
+    rects: &'a [[f64; 4]],
+    subjects: Vec<CoverRect>,
+}
+
+impl Footing<'_> {
+    fn crosses_seam(&self, region: &PlanRegion, slack: f64) -> bool {
+        region.seams.iter().any(|seam| {
+            let axis = f64::from(u8::from(seam.along == PlanAxis::Z));
+            Seam::of_edge([axis, seam.line, seam.from, seam.to]).is_crossed_by(self.rects, slack)
+        })
+    }
+}
+
 fn plan_run_moves(input: &PlanInput, words: &[u32], floats: &[f64]) -> Option<Vec<u32>> {
     let [region] = input.regions.as_slice() else {
         return None;
     };
-    let &[along, nearest_only, rects] = words.get(input.words_read..)? else {
-        return None;
-    };
+    let (&[along, nearest_only], counts) = words.get(input.words_read..)?.split_first_chunk()?;
     let along = match along {
         0 => PlanAxis::X,
         1 => PlanAxis::Z,
         _ => return None,
     };
-    let (&slack, tail) = floats.get(input.floats_read..)?.split_first()?;
-    let (footing, moves) = tail.split_at_checked((rects as usize).checked_mul(4)?)?;
-    let footing = footing.as_chunks::<4>().0;
-    let subjects: Vec<CoverRect> = footing
+    let (&slack, mut tail) = floats.get(input.floats_read..)?.split_first()?;
+    let mut footings = Vec::with_capacity(counts.len());
+    for &count in counts {
+        let (rects, rest) = tail.split_at_checked((count as usize).checked_mul(4)?)?;
+        tail = rest;
+        let rects = rects.as_chunks::<4>().0;
+        let subjects = rects
+            .iter()
+            .map(|&[min_x, min_z, max_x, max_z]| CoverRect {
+                min_x,
+                min_z,
+                max_x,
+                max_z,
+            })
+            .collect();
+        footings.push(Footing { rects, subjects });
+    }
+    let overhang = region.overhang_ldu;
+    let mut here = cover_of(&region.tables);
+    let mut standing: Vec<&Footing> = footings
         .iter()
-        .map(|&[min_x, min_z, max_x, max_z]| CoverRect {
-            min_x,
-            min_z,
-            max_x,
-            max_z,
-        })
+        .filter(|footing| !here.overhangs(&footing.subjects, overhang))
         .collect();
-    let stands_off = |tables: &[PlanRect]| {
-        let tables = tables.iter().map(|table| CoverRect {
-            min_x: table.min_x,
-            min_z: table.min_z,
-            max_x: table.max_x,
-            max_z: table.max_z,
-        });
-        Cover::new(tables.collect()).overhangs(&subjects, region.overhang_ldu)
-    };
-    let off_now = !subjects.is_empty() && stands_off(&region.tables);
     let judge = |moved: &PlanRegion| {
-        let across = moved.seams.iter().any(|seam| {
-            let axis = f64::from(u8::from(seam.along == PlanAxis::Z));
-            Seam::of_edge([axis, seam.line, seam.from, seam.to]).is_crossed_by(footing, slack)
-        });
-        if across {
-            MoveFinding::CrossesSeam
-        } else if !off_now && !subjects.is_empty() && stands_off(&moved.tables) {
-            MoveFinding::OffTables
-        } else {
-            MoveFinding::Fits
+        if footings
+            .iter()
+            .any(|footing| footing.crosses_seam(moved, slack))
+        {
+            return MoveFinding::CrossesSeam;
+        }
+        if standing.is_empty() {
+            return MoveFinding::Fits;
+        }
+        let mut tables = cover_of(&moved.tables);
+        match standing
+            .iter()
+            .position(|footing| tables.overhangs(&footing.subjects, overhang))
+        {
+            Some(k) => {
+                standing.swap(0, k);
+                MoveFinding::OffTables
+            }
+            None => MoveFinding::Fits,
         }
     };
     let asked = RunMoves {
         along,
         nearest_only: nearest_only != 0,
-        moves,
+        moves: tail,
     };
     laid_run_moves(region, &input.outlines, &input.pieces, asked, judge)
         .map(|found| found.into_iter().map(|finding| finding as u32).collect())

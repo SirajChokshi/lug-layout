@@ -406,7 +406,7 @@ export function outlinesSeamFindings(
 
 export interface BodyOutline {
   readonly outlines: ReadonlyArray<TrackOutline>;
-  readonly footing: Float64Array | null;
+  readonly footings: ReadonlyArray<Float64Array>;
 }
 
 export function bodyMoveFindings(
@@ -418,24 +418,28 @@ export function bodyMoveFindings(
   nearestOnly: boolean,
 ): Int32Array {
   if (moves.length === 0) return NO_SEAM_FINDINGS;
-  const footing = body.footing ?? EMPTY;
+  const { footings } = body;
+  const footingFloats = footings.reduce((sum, footing) => sum + footing.length, 0);
   const kernel = trackPlanEngine(coverage);
   openRun(
     kernel,
     body.outlines,
     regionOf(coverage, edges, null),
     PLAN_ASK_RUN_MOVES,
-    3,
-    1 + footing.length + moves.length,
+    2 + footings.length,
+    1 + footingFloats + moves.length,
   );
   const wordAt = kernel.trackPlanTailWord;
   kernel.trackPlanWords[wordAt] = axis;
   kernel.trackPlanWords[wordAt + 1] = nearestOnly ? 1 : 0;
-  kernel.trackPlanWords[wordAt + 2] = footing.length / 4;
-  const floatAt = kernel.trackPlanTailFloat;
-  kernel.trackPlanFloats[floatAt] = slackLdu;
-  kernel.trackPlanFloats.set(footing, floatAt + 1);
-  kernel.trackPlanFloats.set(moves, floatAt + 1 + footing.length);
+  let floatAt = kernel.trackPlanTailFloat;
+  kernel.trackPlanFloats[floatAt++] = slackLdu;
+  footings.forEach((footing, k) => {
+    kernel.trackPlanWords[wordAt + 2 + k] = footing.length / RECT_FLOATS;
+    kernel.trackPlanFloats.set(footing, floatAt);
+    floatAt += footing.length;
+  });
+  kernel.trackPlanFloats.set(moves, floatAt);
   return kernel.trackPlanRun().slice(0, moves.length);
 }
 
