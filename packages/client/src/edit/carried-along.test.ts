@@ -664,3 +664,45 @@ it(
   },
   TIMEOUT_MS,
 );
+
+it(
+  "offers to Ctrl-drag a baseplate alone when a user's train on its track also stands on locked track, and moves it there alone when dragged that way",
+  async () => {
+    const { editor, imported, place, select, drag, lay, standing, track, refusal, said, layers } =
+      await builder(WAGONS_ROOF);
+    const wagons = await imported(WAGONS_FILE, await readFile(WAGONS));
+    await place(BASEPLATE, [0, 0]);
+    await place(BASEPLATE, [PLATE_SPAN, 0]);
+    lay([-320, 0], [320, 0]);
+    const locked = layers.create("Locked", "parts");
+    if (!locked.ok) throw new Error("the layer wasn't created");
+    layers.setActiveLayer(locked.value);
+    lay([320, 0], [960, 0]);
+    layers.setActiveLayer(BASE_LAYER_ID);
+    await place(wagons, [PLATE_SPAN / 2, 0]);
+    layers.setLocked(locked.value, true);
+    const built = { standing: standing(), track: track() };
+    const from: Ground = [-200, 280];
+    const to: Ground = [-200, 380];
+    select(from);
+
+    editor.moveSelectionBy(0, STUD, 0);
+    const nudged = { refusal: refusal(), detail: said()?.detail, standing: standing() };
+    drag(from, to);
+    const dragged = { refusal: refusal(), standing: standing() };
+    drag(from, to, true);
+
+    const told = `Can't move it there. ${WAGONS_FILE} stands on this track piece, so moving it would leave the train off the rails. Select ${WAGONS_FILE} too to move them together, or move it along the rails first. · Ctrl- or Cmd-drag to leave what's on it`;
+    expect(nudged).toEqual({
+      refusal: told,
+      detail: expect.stringMatching(/ · Ctrl- or Cmd-drag to leave what's on it$/),
+      standing: built.standing,
+    });
+    expect(dragged).toEqual({ refusal: told, standing: built.standing });
+    expect({ standing: standing(), track: track() }).toEqual({
+      standing: [`${BASEPLATE} 0,100 y0`, `${BASEPLATE} ${PLATE_SPAN},0 y0`],
+      track: built.track,
+    });
+  },
+  TIMEOUT_MS,
+);

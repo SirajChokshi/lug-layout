@@ -182,6 +182,7 @@ export const REMEDY = {
   exportAnotherPlan: "lug:export-another-plan",
   openInNewWorld: "lug:open-in-new-world",
   addToThisWorld: "lug:add-to-this-world",
+  moveAlone: "lug:move-alone",
   unlockLayer: "lug:unlock-layer",
   showLayer: "lug:show-layer",
   changeSelectFilter: "lug:change-select-filter",

@@ -558,6 +558,7 @@ import { ROAD_REASON } from "./road-reasons.ts";
 import {
   reasonLine,
   reasonText,
+  withRemediesText,
   type LocationFormatter,
   type ReasonContext,
 } from "../outcomes/reason-text.ts";
@@ -3041,6 +3042,10 @@ interface HeldGroup extends GroupEdit {
   readonly placement: GroupPlacement | null;
   readonly kitName: string | null;
   readonly leftOut?: HeldLeftOut;
+}
+
+function isHeldGroup(edit: GroupEdit): edit is HeldGroup {
+  return "frame" in edit;
 }
 
 interface HeldTrain {
@@ -21537,6 +21542,46 @@ export class Editor implements IEditor, IEditedWorld {
     return { ...cause, remedies: [{ code: CORE_REMEDY.clear, subjects: [] }] };
   }
 
+  private withAloneRemedy(
+    edit: GroupEdit,
+    targets: GroupTargets,
+    refusal: RefusedClick,
+  ): RefusedClick {
+    if (!this.fitsAlone(edit, targets)) return refusal;
+    const told = refusal.cause ?? explained(refusal.reason || DOESNT_FIT);
+    const remedies = [
+      ...(this.withClearRemedy(told).remedies ?? []),
+      { code: REMEDY.moveAlone, subjects: [] },
+    ];
+    return {
+      ...refusal,
+      cause: { ...told, remedies },
+      reason: withRemediesText(refusal.reason, told.remedies, remedies),
+    };
+  }
+
+  private fitsAlone(edit: GroupEdit, { modelPoses, piecePoses }: GroupTargets): boolean {
+    const { riders = NOTHING_CARRIED } = edit;
+    if (riders.models.length + riders.pieces.length === 0) return false;
+    const alone = this.groupEdit(this.selection.acting, "move", true);
+    const same =
+      alone.models.length === edit.models.length - riders.models.length &&
+      alone.pieces.length === edit.pieces.length - riders.pieces.length &&
+      alone.models.every((member, i) => member.model === edit.models[i]?.model) &&
+      alone.pieces.every((piece, i) => piece.index === edit.pieces[i]?.index);
+    if (!same) return false;
+    const placed = this.placeGroup(
+      alone,
+      {
+        modelPoses: modelPoses.slice(0, alone.models.length),
+        piecePoses: piecePoses.slice(0, alone.pieces.length),
+      },
+      false,
+    );
+    const held = isHeldGroup(edit) ? this.heldOnLevel({ ...edit, ...alone }, placed) : placed;
+    return held.refusal === null;
+  }
+
   private clearable({ kind, id }: Subject): boolean {
     if (kind === PLACEMENT_SUBJECT) {
       const model = this.blockerModels.get(id);
@@ -32889,6 +32934,10 @@ export class Editor implements IEditor, IEditedWorld {
   ): void {
     const { modelPoses, piecePoses } = placement;
     const targets = { modelPoses, piecePoses };
+    const refusal =
+      kind === "move" && placement.refusal && !placement.waits
+        ? this.withAloneRemedy(edit, targets, placement.refusal)
+        : placement.refusal;
     if (placement.waits) {
       this.queuedGroup = {
         kind,
@@ -32908,15 +32957,10 @@ export class Editor implements IEditor, IEditedWorld {
       this.showSelection();
       return;
     }
-    if (placement.refusal) {
+    if (refusal) {
       this.showSelection();
-      if (placement.waits) this.update({ selectionRefusal: placement.refusal.reason });
-      else
-        this.refuse(
-          placement.refusal,
-          `${refused} ${placement.refusal.reason}`,
-          groupAction(kind, kitName),
-        );
+      if (placement.waits) this.update({ selectionRefusal: refusal.reason });
+      else this.refuse(refusal, `${refused} ${refusal.reason}`, groupAction(kind, kitName));
       return;
     }
     const child = this.selection.child;

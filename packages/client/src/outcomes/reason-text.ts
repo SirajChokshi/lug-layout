@@ -659,6 +659,7 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [REMEDY.openInNewWorld]: () => "open the file in a new world",
   [REMEDY.addToThisWorld]: () =>
     "use File > Add a world or plan file to this world to place it elsewhere",
+  [REMEDY.moveAlone]: () => "Ctrl- or Cmd-drag to leave what's on it",
   [REMEDY.unlockLayer]: () => "click its lock in Layers to unlock it",
   [REMEDY.showLayer]: () => "click its eye in Layers to show it",
   [REMEDY.changeSelectFilter]: () => "change it under Select to pick this",
@@ -680,6 +681,19 @@ function remedyTexts(remedies: ReadonlyArray<Remedy> | undefined): ReadonlyArray
     const phrase = REMEDIES[remedy.code];
     return phrase ? [phrase(remedy)] : [];
   });
+}
+
+export function withRemediesText(
+  text: string,
+  shown: ReadonlyArray<Remedy> | undefined,
+  remedies: ReadonlyArray<Remedy>,
+): string {
+  const before = remedyTexts(shown);
+  const tail = before.length === 0 ? "" : `${REMEDY_LEAD}${listedRemedies(before)}`;
+  if (tail !== "" && text.includes(tail)) {
+    return text.replace(tail, () => `${REMEDY_LEAD}${listedRemedies(remedyTexts(remedies))}`);
+  }
+  return `${text}${REMEDY_LEAD}${listedRemedies(remedyTexts(remedies.slice(shown?.length ?? 0)))}`;
 }
 
 const LEAD_KINDS: ReadonlySet<string> = new Set([SUBJECT.member, SUBJECT.layoutPiece]);
