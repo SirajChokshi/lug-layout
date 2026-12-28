@@ -4,6 +4,7 @@ import {
   Group,
   Light,
   Matrix4,
+  Mesh,
   StandardDrawingPipeline,
   Vector3,
   type BufferGeometry,
@@ -20,6 +21,7 @@ import {
   STILL_OPAQUE,
   type DrawnParts,
 } from "./drawn-parts.ts";
+import type { RowsInView } from "./rows-in-view.ts";
 
 const OUTSIDE = 0;
 const CROSSING = 1;
@@ -107,6 +109,8 @@ const offset = new Vector3();
 export class ChunkCullingPipeline extends StandardDrawingPipeline {
   private insideChunks = 0;
   private insideLive = false;
+  private insideViewEdge = false;
+  private rows: RowsInView | null = null;
   private drawn = EVERYTHING;
   private parts: DrawnParts | undefined;
   private readonly partsByCamera: ReadonlyArray<DrawnParts>;
@@ -118,6 +122,10 @@ export class ChunkCullingPipeline extends StandardDrawingPipeline {
     this.partsByCamera = partsByCamera;
   }
 
+  drawOnlyInView(rows: RowsInView): void {
+    this.rows = rows;
+  }
+
   override begin(camera: Camera, renderContext: unknown): void {
     super.begin(camera, renderContext);
     this.chooseParts(camera);
@@ -127,6 +135,7 @@ export class ChunkCullingPipeline extends StandardDrawingPipeline {
       camera.coordinateSystem,
       camera.reversedDepth,
     );
+    if (this.rows?.camera === camera) this.rows.begin(this.frustum);
   }
 
   private chooseParts(camera: Camera): void {
@@ -156,8 +165,12 @@ export class ChunkCullingPipeline extends StandardDrawingPipeline {
     if (live) this.insideLive = true;
     const where = object instanceof ChunkGroup ? this.placeOf(object, camera) : CROSSING;
     if (where === OUTSIDE) return;
+    const onViewEdge =
+      where === CROSSING && object instanceof ChunkGroup && this.rows?.camera === camera;
     if (where === INSIDE) this.insideChunks++;
+    if (onViewEdge) this.insideViewEdge = true;
     super.project(object, camera, groupOrder, renderList, clippingContext);
+    if (onViewEdge) this.insideViewEdge = false;
     if (where === INSIDE) this.insideChunks--;
     if (live) this.insideLive = false;
   }
@@ -173,10 +186,12 @@ export class ChunkCullingPipeline extends StandardDrawingPipeline {
     clippingContext: ClippingContext,
   ): void {
     if (!this.insideLive && this.leavesOutMaterial(material)) return;
+    const shown = this.insideViewEdge && this.rows ? this.rows.shown(object) : object;
+    if (!shown) return;
     super.pushRenderItem(
       renderList,
-      object,
-      geometry,
+      shown,
+      shown !== object && shown instanceof Mesh ? shown.geometry : geometry,
       material,
       groupOrder,
       z,

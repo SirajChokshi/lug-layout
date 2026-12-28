@@ -7,6 +7,7 @@ import {
   type Material,
 } from "three/webgpu";
 import { fitStudSphere } from "./instance-spheres.ts";
+import type { RowInView } from "./row-cells.ts";
 import type { StudBasisTable } from "./stud-basis-table.ts";
 
 const STUD_TRANSLATIONS = "studTranslations";
@@ -40,6 +41,7 @@ export function studGeometry(
 
 export class StudMesh extends Mesh<InstancedBufferGeometry, Material> {
   readonly boundingSphere = new Sphere();
+  inView: RowInView | null = null;
   private shell: InstancedBufferGeometry | null = null;
   private shellSource: BufferGeometry | null = null;
 
@@ -48,7 +50,7 @@ export class StudMesh extends Mesh<InstancedBufferGeometry, Material> {
     material: Material,
     public studTranslations: InstancedBufferAttribute,
     public studBasisAndColorIndex: InstancedBufferAttribute,
-    private readonly studBases: StudBasisTable,
+    readonly studBases: StudBasisTable,
   ) {
     super(near, material);
   }
@@ -90,6 +92,7 @@ export class StudMesh extends Mesh<InstancedBufferGeometry, Material> {
 
   override dispose(): void {
     super.dispose();
+    this.inView?.dispose();
     this.studTranslations.dispose();
     this.studBasisAndColorIndex.dispose();
   }

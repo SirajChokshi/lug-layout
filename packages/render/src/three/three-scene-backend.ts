@@ -265,6 +265,7 @@ import { writeOrthographicProjection } from "./orthographic-projection.ts";
 import { CameraWorld } from "./camera-world.ts";
 import { setQuarterTurns } from "./quarter-turn.ts";
 import { RetiredRows } from "./retired-rows.ts";
+import { RowsInView } from "./rows-in-view.ts";
 import { SceneBounds } from "./scene-bounds.ts";
 import {
   FIT_CENTRE_X,
@@ -1539,7 +1540,7 @@ class ChunkRecord {
       if (!mesh) continue;
       swaps.show(row, mesh, mesh.boundingSphere, name, studs);
       if (isNumberedAt(swaps, row, tier)) {
-        writeEdgeId(mesh, ordinals.of(this.rows.meshes, row, mesh), this.edgeSlot);
+        ordinals.write(this.rows.meshes, row, mesh, this.edgeSlot);
       }
     }
     for (const glass of this.glass) glass.showAt(tier);
@@ -1948,10 +1949,12 @@ class PartOrdinals {
   private next = 0;
   private part = 0;
   private start = -1;
+  private body: ColorIndexedMesh | null = null;
 
   restart(): this {
     this.next = 0;
     this.start = -1;
+    this.body = null;
     return this;
   }
 
@@ -1963,6 +1966,16 @@ class PartOrdinals {
     this.part = this.next++;
     return this.part;
   }
+
+  write(meshes: MeshPage, row: number, mesh: ColorIndexedMesh | StudMesh, slot: number): void {
+    const before = this.next;
+    writeEdgeId(mesh, this.of(meshes, row, mesh), slot);
+    if (!(mesh instanceof ColorIndexedMesh) || mesh.transparentOrder !== null) return;
+    const body = this.next === before ? this.body : null;
+    mesh.sharesEdgeId = body !== null;
+    if (body) body.sharesEdgeId = true;
+    else this.body = mesh;
+  }
 }
 
 const partOrdinals = new PartOrdinals();
@@ -1973,7 +1986,7 @@ function writeNearEdgeIds(record: ChunkRecord): void {
   for (let row = 0; row < record.meshCount; row++) {
     const mesh = record.meshes[row];
     if (mesh && (nearCount[row] ?? 0) > 0) {
-      writeEdgeId(mesh, ordinals.of(record.rows.meshes, row, mesh), record.edgeSlot);
+      ordinals.write(record.rows.meshes, row, mesh, record.edgeSlot);
     }
   }
 }
@@ -2094,6 +2107,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.liveRoot,
     () => this.ghost?.visible === true && this.ghostBodyShown,
   );
+  private readonly rowsInView = new RowsInView(this.perspective);
   private aspect = 1;
   private viewHeightPx = 1;
   private ghost: Group | undefined;
@@ -3088,7 +3102,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     renderer.info.autoReset = false;
     this.setPixelRatio(renderer, config.pixelRatio);
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
-    renderer.drawingPipeline = new ChunkCullingPipeline(this.drawnParts, this.shadowCasters);
+    const culling = new ChunkCullingPipeline(this.drawnParts, this.shadowCasters);
+    culling.drawOnlyInView(this.rowsInView);
+    renderer.drawingPipeline = culling;
     this.renderer = renderer;
     this.ground.limitUnderlay(gpuTextureLimit(renderer));
     config.canvas.ownerDocument.defaultView?.addEventListener("pagehide", (event) => {
