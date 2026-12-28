@@ -783,6 +783,13 @@ export class SmartRun {
     }
   }
 
+  forgetStroke(): void {
+    this.drawnLeads.clear();
+    this.crossedAt.clear();
+    this.strayCheckedLdu = 0;
+    this.strayed = false;
+  }
+
   private strays(stroke: StrokePath): boolean {
     if (!this.strayed) this.strayed = this.leftTrack(stroke);
     return this.strayed;
