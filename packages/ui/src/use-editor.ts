@@ -1,4 +1,9 @@
-import type { EditorSnapshot, EditorStats, IEditor } from "@brr/client";
+import {
+  subscribePacedWhileOpening,
+  type EditorSnapshot,
+  type EditorStats,
+  type IEditor,
+} from "@brr/client";
 import { useRef, useSyncExternalStore } from "react";
 
 const POINTER_FIELDS = ["hover", "snap", "labels", "hoverPick", "hoveredTable"] as const;
@@ -10,7 +15,7 @@ export type ShellSnapshot = Omit<EditorSnapshot, (typeof POINTER_FIELDS)[number]
 
 export function useEditorSnapshot(editor: IEditor): EditorSnapshot {
   return useSyncExternalStore(
-    (listener) => editor.subscribe(listener),
+    (listener) => subscribePacedWhileOpening(editor, listener),
     () => editor.snapshot(),
   );
 }
@@ -39,7 +44,7 @@ function useKeptSnapshot(
   const shownVersions = useRef<IEditor["versions"] | null>(null);
   const shownComparison = useRef<IEditor["comparison"]>(null);
   return useSyncExternalStore(
-    (listener) => editor.subscribe(listener),
+    (listener) => subscribePacedWhileOpening(editor, listener),
     () => {
       const next = editor.snapshot();
       const current = shown.current;

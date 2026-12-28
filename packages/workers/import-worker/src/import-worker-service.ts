@@ -48,7 +48,7 @@ import {
 import { ASSET_CACHE, type IAssetCache } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import type { IBakeHelperRegistry } from "./bake-helper-registry.ts";
-import type { IHeldWrites } from "./held-writes.ts";
+import { BATCH_HELD_BYTES_LIMIT, HELD_BYTES_LIMIT, type IHeldWrites } from "./held-writes.ts";
 import type { ICompilerLoader } from "./compiler-loader.ts";
 import { BUNDLE_CONNECTORS_KEY, keptFetch } from "./kept-library-fetch.ts";
 import {
@@ -92,6 +92,7 @@ export type ModelImportEngineFactory = (
   glyphs: PlanGlyphCache,
   bakes: BakeCache,
   wheelsets: CompiledWheelsets,
+  localHelpers?: number,
 ) => ModelImportEngine;
 
 @injectable()
@@ -255,7 +256,9 @@ export class ImportWorkerService implements IImportWorkerService {
     onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult> {
     const { compiler, key } = await this.compilers.load();
-    const helpers = this.bakeHelpers.helpers();
+    const localHelpers = request.localBakeHelpers ?? 0;
+    const helpers = localHelpers > 0 ? [] : this.bakeHelpers.helpers();
+    this.bakeWrites.limit?.(localHelpers > 0 ? BATCH_HELD_BYTES_LIMIT : HELD_BYTES_LIMIT);
     const connectors = this.partConnectors(request, request.input.job.source);
     const records = this.partRecords(request.libraryBake);
     const { input } = request;
@@ -275,6 +278,7 @@ export class ImportWorkerService implements IImportWorkerService {
       new PlanGlyphCache(key, this.assetCache),
       new BakeCache(key, this.bakeWrites),
       this.wheelsets,
+      localHelpers,
     );
     const files = new PartFileCount(onProgress);
     this.files = files;

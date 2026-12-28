@@ -1045,7 +1045,7 @@ type CatalogErrorSource =
   | "pins"
   | "held-parts"
   | "parts-list"
-  | "credits";
+  | "custom-parts";
 
 export type EditorStatus = "loading" | "ready" | "stopped" | "error";
 export type EditAction = EditKind;
@@ -1839,6 +1839,7 @@ export interface IEditor extends IBomSource, ISheetDownloadSource, IWorldFiles {
   clearTouchPlacement(touch?: boolean): void;
   touchPlacementPending(): boolean;
   endTouchFill(ndcX: number, ndcY: number, eventTimeMs: number): boolean;
+  savePointerView(): (run: () => void) => void;
   toggleSelected(ndcX: number, ndcY: number): void;
   selectTrackPath(ndcX: number, ndcY: number, scope: TrackPathScope): boolean;
   selectPiece(ndcX: number, ndcY: number): void;
@@ -5411,7 +5412,11 @@ function digestText(text: string): Promise<string> {
 
 const pendingHistoryPlans = new WeakMap<
   PendingUndoHistory,
-  { readonly activePlan: string | null; readonly carried: ReadonlySet<string> }
+  {
+    readonly activePlan: string | null;
+    readonly carried: ReadonlySet<string>;
+    readonly initial: Promise<HistoryStamp>;
+  }
 >();
 
 interface HistoryStamp {
@@ -7017,8 +7022,11 @@ export class Editor implements IEditor, IEditedWorld {
     );
     layoutLink.onAnswers(this.layoutAnswered);
     layoutLink.onFailure(this.layoutFailed);
-    catalog.onSwap((previous, next) => this.undrawnMerged(previous, next));
-    catalog.onUndrawnFailure((message) => this.update({ catalogError: message }));
+    catalog.onSwap(async (previous, next) => {
+      await this.undrawnMerged(previous, next);
+      this.catalogRecovered("custom-parts");
+    });
+    catalog.onUndrawnFailure((message) => this.catalogFailed("custom-parts", message));
     catalog.subscribe(() => {
       this.update({ meshes: catalog.meshProgress() });
       if (this.solidsAwaited) void Promise.resolve().then(() => this.solidsArrived());
@@ -7675,7 +7683,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.update({ status: "stopped", error: String(error) }),
       );
       void this.startFarTier();
-      void this.countCreditedFiles();
+      void this.countCreditedFiles().catch(() => undefined);
       this.startPins();
     } catch (error) {
       this.update({ status: "error", error: String(error), startNotice: null });
@@ -7734,8 +7742,15 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private sayingItWaits(install: Promise<LayoutModuleStatus>): Promise<LayoutModuleStatus> {
+    const stopWatching = watchSilence(this.link, () => {
+      if (this.state.status === "loading") this.update({ startNotice: "engine-waiting" });
+    });
+    return install.finally(stopWatching);
+  }
+
   private async installLayoutModule(install: Promise<LayoutModuleStatus>): Promise<boolean> {
-    let layout = await install;
+    let layout = await this.sayingItWaits(install);
     for (let attempt = 0; layout.state === "unreachable"; attempt++) {
       this.update({ engine: { layout }, startNotice: "engine-waiting" });
       await this.startRetry.wait(retryDelayMs(attempt));
@@ -7787,13 +7802,9 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private async countCreditedFiles(): Promise<void> {
-    try {
-      const manifest = await this.loader.loadManifest(EDITOR_LOD);
-      const credits = this.state.credits;
-      if (credits) this.update({ credits: { ...credits, partFiles: manifest.credits.length } });
-    } catch (error) {
-      this.catalogFailed("credits", `the part credits can't be loaded: ${errorText(error)}`);
-    }
+    const manifest = await this.loader.loadManifest(EDITOR_LOD);
+    const credits = this.state.credits;
+    if (credits) this.update({ credits: { ...credits, partFiles: manifest.credits.length } });
   }
 
   private loadedPlaceables(): ReadonlyArray<Placeable> {
@@ -19758,6 +19769,24 @@ export class Editor implements IEditor, IEditedWorld {
     } else if (!this.editSettled(this.clickNow)) {
       this.queueAction(() => this.clickAt(ndcX, ndcY, eventTimeMs), this.failedInput ?? undefined);
     }
+  }
+
+  savePointerView(): (run: () => void) => void {
+    const view = new PointerView();
+    if (this.replayView === null) view.capture(this.backend);
+    else view.copy(this.replayView);
+    const world = this.world;
+    return (run) => {
+      if (this.world !== world) return;
+      const input = this.saveActionInput();
+      if (input.view.sameAs(view)) {
+        run();
+        return;
+      }
+      input.view.copy(view);
+      input.keptAim = false;
+      this.withActionInput(input, run);
+    };
   }
 
   private readonly clickArgs = { ndcX: 0, ndcY: 0, eventTimeMs: 0 };
@@ -33563,23 +33592,77 @@ export class Editor implements IEditor, IEditedWorld {
         return valid && current();
       },
     };
-    pendingHistoryPlans.set(result, { activePlan, carried });
+    pendingHistoryPlans.set(result, { activePlan, carried, initial });
     return result;
+  }
+
+  private undoOrigin: {
+    readonly history: EditHistory;
+    readonly stamp: Promise<HistoryStamp>;
+  } | null = null;
+
+  watchUndoHistory(): void {
+    this.undoOrigin = null;
+    const history = this.history;
+    history.watchFirstChange(() => this.rememberUndoHistory());
+  }
+
+  rememberUndoHistory(): void {
+    if (this.undoOrigin?.history === this.history) return;
+    const history = this.history;
+    const stamp = this.historyStamp();
+    void stamp.catch(() => undefined);
+    this.undoOrigin = { history, stamp };
+    try {
+      history.rememberEarlier(
+        this.historyNames(),
+        this.historyBinding(),
+        this.placed.models().map((model) => model.placement),
+      );
+    } catch {
+      this.undoOrigin = null;
+    }
+  }
+
+  forgetUndoHistory(): void {
+    this.undoOrigin = null;
+    this.history.forgetEarlier();
   }
 
   async restoreUndoHistory(
     kept: unknown,
     restored?: (revision: number, changed: boolean) => void,
     pending?: PendingUndoHistory,
+    merge = false,
   ): Promise<boolean> {
     if (!isKeptUndoHistory(kept)) return false;
     const history = this.history;
     const revision = history.revision;
-    const stamp = await this.historyStamp();
+    const origin = merge && this.undoOrigin?.history === history ? this.undoOrigin : null;
+    if (merge && origin === null) return false;
+    const stamp = await (origin?.stamp ?? this.historyStamp());
+    const opened = merge && pending !== undefined ? pendingHistoryPlans.get(pending) : undefined;
+    const checking: PendingUndoHistory | undefined =
+      pending !== undefined && opened !== undefined
+        ? {
+            carry: pending.carry,
+            matches: async (value, current) => {
+              if (!isKeptUndoHistory(value)) return false;
+              const initial = await opened.initial;
+              const valid =
+                value.stamp === current.sorted ||
+                opened.carried.has(value.stamp) ||
+                value.stamp === initial.sorted ||
+                value.stamp === (await current.unsorted()) ||
+                value.stamp === (await initial.unsorted());
+              return valid && this.history === history && history.revision === revision;
+            },
+          }
+        : pending;
     const valid =
-      pending === undefined
+      checking === undefined
         ? kept.stamp === stamp.sorted || kept.stamp === (await stamp.unsorted())
-        : await pending.matches(kept, stamp);
+        : await checking.matches(kept, stamp);
     if (!valid || this.history !== history || history.revision !== revision) return false;
     let changed =
       pending !== undefined &&
@@ -33609,11 +33692,11 @@ export class Editor implements IEditor, IEditedWorld {
       );
       if (pieces.length > 0) {
         await this.catalog.ensurePieces(pieces);
-        const current = await this.historyStamp();
+        const current = await (origin?.stamp ?? this.historyStamp());
         const stillMatches =
-          pending === undefined
+          checking === undefined
             ? kept.stamp === current.sorted || kept.stamp === (await current.unsorted())
-            : await pending.matches(kept, current);
+            : await checking.matches(kept, current);
         if (!stillMatches || this.history !== history || history.revision !== revision)
           return false;
         changed =
@@ -33625,15 +33708,31 @@ export class Editor implements IEditor, IEditedWorld {
     } catch {
       return false;
     }
-    const titles = new Map(kept.titles);
-    const moduleSwaps = Array.isArray(kept.moduleSwaps)
-      ? new Map<number, ModuleSwap>(kept.moduleSwaps)
-      : null;
-    if (!history.restoreStored(kept.history, this.historyNames(), this.historyBinding()))
+    const merged =
+      merge && history.revision !== 0 && (history.undoDepth > 0 || history.redoDepth > 0);
+    if (!history.restoreStored(kept.history, this.historyNames(), this.historyBinding(), merge))
       return false;
-    restored?.(history.revision, changed);
-    this.stepTitles = titles;
-    if (moduleSwaps !== null) this.moduleSwaps.set(history, moduleSwaps);
+    if (merged) {
+      const offset = kept.history.recorded;
+      this.stepTitles = new Map([
+        ...kept.titles,
+        ...[...this.stepTitles].map(([serial, title]) => [serial + offset, title] as const),
+      ]);
+      const swaps = this.moduleSwaps.get(history) ?? new Map<number, ModuleSwap>();
+      this.moduleSwaps.set(
+        history,
+        new Map([
+          ...(Array.isArray(kept.moduleSwaps) ? kept.moduleSwaps : []),
+          ...[...swaps].map(([serial, swap]) => [serial + offset, swap] as const),
+        ]),
+      );
+    } else {
+      this.stepTitles = new Map(kept.titles);
+      if (Array.isArray(kept.moduleSwaps)) {
+        this.moduleSwaps.set(history, new Map(kept.moduleSwaps));
+      }
+    }
+    restored?.(history.revision, changed || merged);
     await this.loadKeptPlaceables();
     if (this.history !== history) return false;
     this.update({ history: this.historyView() });

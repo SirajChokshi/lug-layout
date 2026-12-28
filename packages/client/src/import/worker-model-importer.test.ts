@@ -1,5 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
-import type { BlueBrickLayoutRequest } from "@brr/import";
+import type { BlueBrickLayoutRequest, ImportResult } from "@brr/import";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
@@ -95,4 +95,46 @@ it("sends the import worker the bundle's cavity and axle probes with a user's mo
       axleProbe: input.job.axleProbe,
     })),
   ).toEqual([{ cavityProbe: configured.cavityProbe, axleProbe: configured.axleProbe }]);
+});
+
+it("sends as many models at once as the worker pool has lanes, each with its saved hash", async () => {
+  const asked: Array<ImportRun> = [];
+  const answers: Array<() => void> = [];
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: BUNDLE_BASE_URL, disclaimer: "unused" }));
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
+  container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
+  container.rebind(IMPORT_WORKER_POOL).toConstantValue({
+    ...recordingPool([]),
+    importLanes: () => 2,
+    run: (request) => {
+      asked.push(request);
+      return new Promise<ImportResult>((resolve) =>
+        answers.push(() => resolve({} as ImportResult)),
+      );
+    },
+  });
+  const importer = container.get(MODEL_IMPORTER);
+  const hashes = ["a", "b", "c"].map((letter) => letter.repeat(64));
+  const imports = hashes.map((hash, index) =>
+    importer.importText(
+      `my-model-${index}.ldr`,
+      "0 My model\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n",
+      "standard",
+      undefined,
+      undefined,
+      undefined,
+      hash,
+    ),
+  );
+  await expect.poll(() => asked.length).toBe(2);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(asked).toHaveLength(2);
+  answers.shift()?.();
+  await expect.poll(() => asked.length).toBe(3);
+  for (const answer of answers) answer();
+  await Promise.all(imports);
+  expect(
+    asked.map(({ input }) => (input.kind === "ldraw" ? input.job.sourceSha256 : null)),
+  ).toEqual(hashes);
 });

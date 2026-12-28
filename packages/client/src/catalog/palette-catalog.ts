@@ -1,5 +1,6 @@
 import { inject, injectable } from "inversify";
 import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
+import { subscribePacedWhileOpening } from "../edit/opening-pace.ts";
 import { defaultTrackTool } from "../edit/track-edit-session.ts";
 import { EDITOR } from "../tokens.ts";
 import { listedInFind, listedOnItsOwn } from "./catalog-listing.ts";
@@ -153,7 +154,7 @@ export class PaletteCatalog implements IPaletteCatalog {
   constructor(@inject(EDITOR) private readonly editor: Pick<IEditor, "snapshot" | "subscribe">) {
     this.indexedFrom = editor.snapshot();
     this.indexed = indexCatalog(this.indexedFrom, null);
-    editor.subscribe(() => this.reindex());
+    subscribePacedWhileOpening(editor, () => this.reindex());
   }
 
   subscribe(listener: () => void): () => void {

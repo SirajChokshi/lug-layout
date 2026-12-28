@@ -81,6 +81,7 @@ const SHEET_SET_STORE = "sheet-sets";
 const SHEET_SET_KEY = "plans";
 const PICTURE_KEY = "picture";
 const UNDO_HISTORY_KEY = "undo-history";
+const UNDO_HISTORY_STALE_KEY = "undo-history-stale";
 export const WORLD_DATABASE_VERSION = 2;
 const WORLD_STORES: ReadonlyArray<StoreSpec> = [
   { name: MANIFEST_STORE },
@@ -134,6 +135,7 @@ export interface WorldChange {
   readonly putNotes: ReadonlyArray<NoteShardV2>;
   readonly dropNotes: ReadonlyArray<SuperChunk>;
   readonly stations?: StoredStations | null;
+  readonly undoHistoryOwner?: string;
 }
 
 export class WorldNotStored extends Error {
@@ -268,7 +270,7 @@ export interface IWorldRepository {
   putSheetSets(id: string, sets: unknown): Promise<void>;
   picture(id: string): Promise<unknown>;
   putPicture(id: string, picture: unknown): Promise<void>;
-  undoHistory(id: string): Promise<unknown>;
+  undoHistory(id: string, owner?: string): Promise<unknown>;
   putUndoHistory(id: string, history: unknown): Promise<void>;
   putImportedFiles(files: ReadonlyArray<StoredImport>): Promise<void>;
   importedFile(sha256: string): Promise<StoredImport | undefined>;
@@ -762,8 +764,17 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     return this.keepRecord(id, PICTURE_KEY, picture);
   }
 
-  undoHistory(id: string): Promise<unknown> {
-    return this.keptRecord(id, UNDO_HISTORY_KEY);
+  undoHistory(id: string, owner?: string): Promise<unknown> {
+    return this.inTurn(id, async () => {
+      if (!(await this.listed(id))) return undefined;
+      return this.withExistingWorld(id, async (db) => {
+        const sheets = db.transaction(SHEET_SET_STORE).objectStore(SHEET_SET_STORE);
+        const history = requestResult(sheets.get(UNDO_HISTORY_KEY));
+        const stale = requestResult(sheets.get(UNDO_HISTORY_STALE_KEY));
+        const [value, marker] = await Promise.all([history, stale]);
+        return marker !== undefined && marker !== owner ? null : value;
+      });
+    });
   }
 
   putUndoHistory(id: string, history: unknown): Promise<void> {
@@ -801,6 +812,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
           return;
         }
         sheets.put(value, key);
+        if (key === UNDO_HISTORY_KEY) sheets.delete(UNDO_HISTORY_STALE_KEY);
         await done;
       });
     });
@@ -1149,6 +1161,14 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         for (const superChunk of change.dropNotes) updated.delete(noteShardKey(superChunk));
         for (const [key, text] of shardTexts(change)) updated.set(key, text);
         contentAfter = updated;
+      }
+      if (
+        change.undoHistoryOwner !== undefined &&
+        transaction.objectStoreNames.contains(SHEET_SET_STORE)
+      ) {
+        const sheets = transaction.objectStore(SHEET_SET_STORE);
+        const previous = await requestResult(sheets.get(UNDO_HISTORY_STALE_KEY));
+        if (previous === undefined) sheets.put(change.undoHistoryOwner, UNDO_HISTORY_STALE_KEY);
       }
       manifests.put(nextText, MANIFEST_KEY);
       await done;

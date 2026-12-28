@@ -387,3 +387,69 @@ it("marks entries Updated against the library another tab saved since this tab l
   await stale.open("Club Library", folder(second));
   expect(stale.view().items.find((item) => item.path === "Alice/shed.ldr")?.updated).toBe(true);
 });
+
+function refusedRead(): Promise<Uint8Array> {
+  return Promise.reject(
+    new DOMException("The requested file could not be read", "NotReadableError"),
+  );
+}
+
+function unreadable(
+  files: ReadonlyArray<ClubFolderFile>,
+  ...paths: ReadonlyArray<string>
+): ReadonlyArray<ClubFolderFile> {
+  return files.map((file) =>
+    paths.includes(file.path) ? { path: file.path, read: refusedRead } : file,
+  );
+}
+
+it("lists the models it could read, names the file it couldn't, and keeps the last read of the models that need it", async () => {
+  const club = await openApp(new IDBFactory());
+  const files = {
+    "Alice/shed.ldr": SHED,
+    "Alice/roof.ldr": ROOF,
+    "Shared/module-base.ldr": BASE,
+    "Yards/siding.brr.zip": "kit",
+  };
+  const listed = () => club.view().items.map(({ path, updated }) => ({ path, updated }));
+  await club.open("New Club", unreadable(folder(files), "Alice/roof.ldr"));
+  const firstRead = { listed: listed(), problem: club.view().problem };
+  await club.open("Club Library", folder(files));
+  const shed = decode((await club.pick("Alice/shed.ldr"))?.bytes ?? new Uint8Array());
+
+  const changed = folder({
+    ...files,
+    "Alice/shed.ldr": SHED.replace("1 4 0", "1 5 0"),
+    "Shared/module-base.ldr": BASE.replace("1 2", "1 3"),
+  });
+  await club.open("Club Library", unreadable(changed, "Alice/roof.ldr", "Yards/siding.brr.zip"));
+  const again = { listed: listed(), problem: club.view().problem };
+  const shedAgain = decode((await club.pick("Alice/shed.ldr"))?.bytes ?? new Uint8Array());
+  const kit = decode((await club.pick("Yards/siding.brr.zip"))?.bytes ?? new Uint8Array());
+  await club.open("Club Library", unreadable(folder(files), ...Object.keys(files)));
+
+  expect(firstRead).toEqual({
+    listed: [
+      { path: "Shared/module-base.ldr", updated: false },
+      { path: "Yards/siding.brr.zip", updated: false },
+    ],
+    problem:
+      "Alice/roof.ldr couldn't be read, so models that need it are missing or as they were last read; check it's on this device, then read New Club again",
+  });
+  expect(again).toEqual({
+    listed: [
+      { path: "Alice/roof.ldr", updated: false },
+      { path: "Alice/shed.ldr", updated: false },
+      { path: "Shared/module-base.ldr", updated: true },
+      { path: "Yards/siding.brr.zip", updated: false },
+    ],
+    problem:
+      "Alice/roof.ldr, Yards/siding.brr.zip couldn't be read, so models that need them are missing or as they were last read; check they're on this device, then read Club Library again",
+  });
+  expect({ shedAgain, kit }).toEqual({ shedAgain: shed, kit: "kit" });
+  expect({ listed: listed().length, problem: club.view().problem }).toEqual({
+    listed: 4,
+    problem:
+      "Alice/roof.ldr, Alice/shed.ldr, Shared/module-base.ldr and 1 more couldn't be read, so models that need them are missing or as they were last read; check they're on this device, then read Club Library again",
+  });
+});

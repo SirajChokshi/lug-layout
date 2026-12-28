@@ -77,6 +77,7 @@ function importWorkerModule(port: RpcPort): ContainerModule {
           glyphs,
           bakes,
           wheelsets,
+          localHelpers,
         ) =>
           new ModelImportEngine(
             compiler,
@@ -89,6 +90,7 @@ function importWorkerModule(port: RpcPort): ContainerModule {
             glyphs,
             bakes,
             wheelsets,
+            localHelpers,
           );
       })
       .inSingletonScope();

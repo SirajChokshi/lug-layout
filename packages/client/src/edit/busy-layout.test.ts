@@ -19,6 +19,7 @@ import {
   LAYOUT_LINK,
   LAYOUT_WORKER,
   OUTCOMES,
+  PLAN_SERVICE,
   SIM_WORKER_FACTORY,
   TRACK_WORLD,
 } from "../tokens.ts";
@@ -29,6 +30,7 @@ import type { TurnDirection } from "./turn.ts";
 
 const TIMEOUT_MS = 120_000;
 const STRAIGHTS = "track:ldraw:74746";
+const CROSSING = "ldraw:32087";
 const SECOND_LINE_LDU = 2000;
 const FAR_FROM_ROADS_LDU = 6000;
 const LOCOMOTIVE = "omr:10205-1";
@@ -1104,6 +1106,43 @@ it.each<TrainView>(["hidden", "visible"])(
       .selection?.members.filter((member) => member.kind === "train");
     expect(remaining).toHaveLength(1);
     expect(remaining?.[0]?.box.minZ).toBeGreaterThan(SECOND_LINE_LDU / 2);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "lays a line across another one on two tables that stand side by side",
+  async () => {
+    const frames: FrameRequestCallback[] = [];
+    const { editor, backend, container } = await editorAnsweredByMessage(frames);
+    const settled = () => answeredBetweenFrames(editor, frames);
+    const plans = container.get(PLAN_SERVICE);
+    plans.drawTable({ minX: -1280, minZ: -1280, maxX: 320, maxZ: 1280 });
+    await settled();
+    plans.drawTable({ minX: 320, minZ: -1280, maxX: 2880, maxZ: 1280 });
+    await settled();
+    const line = async (from: readonly [number, number], to: readonly [number, number]) => {
+      await chosen(editor, STRAIGHTS);
+      backend.aim(...from);
+      editor.pointerMove(0, 0);
+      await settled();
+      editor.dragStart(0, 0);
+      backend.aim(...to);
+      editor.dragMove(0, 0);
+      await settled();
+      editor.dragEnd(0, 0, 0);
+      await settled();
+      editor.dropTrackEnd();
+      return editor.dump().laidTrack.map(({ ref }) => ref);
+    };
+    const first = await line([-960, 0], [960, 0]);
+    const both = await line([160, -960], [160, 960]);
+
+    expect({
+      first: first.length,
+      both: both.length,
+      crossings: both.filter((ref) => ref === CROSSING).length,
+    }).toEqual({ first: 6, both: 12, crossings: 1 });
   },
   TIMEOUT_MS,
 );

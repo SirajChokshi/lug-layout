@@ -19,11 +19,12 @@ import {
   type RpcPort,
 } from "@brr/rpc";
 import { Container } from "inversify";
-import { expect, it } from "vitest";
+import { LINK_SILENCE_LIMIT_MS } from "@brr/catalog/link-silence-limit";
+import { afterEach, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
-import { LAID_TRACK, LAYOUT_LINK, LAYOUT_MODULE, LAYOUT_ROADS } from "../tokens.ts";
-import { isLayoutPending, LAYOUT_PENDING } from "./layout-link.ts";
+import { ENGINE_MODULES, LAID_TRACK, LAYOUT_LINK, LAYOUT_MODULE, LAYOUT_ROADS } from "../tokens.ts";
+import { isLayoutPending, LAYOUT_PENDING, LAYOUT_SCRIPT_UNLOADED } from "./layout-link.ts";
 import {
   layoutEngine,
   layoutKernelForTests,
@@ -63,6 +64,12 @@ const passMessages = (): Promise<void> => new Promise((resolve) => setTimeout(re
 const until = async (done: () => boolean): Promise<void> => {
   while (!done()) await passMessages();
 };
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
 function asksIn(words: Float64Array, count: number) {
   const asks: Array<{
     op: LayoutAskOp;
@@ -1132,4 +1139,73 @@ it("reads each of 700 model builds without asking again when the world changes b
   link.changeWorld(Float64Array.of(2), 1);
   expect(read()).toEqual(numbers);
   expect(asked).toEqual(numbers);
+});
+
+type ScriptFate = "arrives" | "never arrives" | "doesn't load";
+
+async function startedThrough(fates: ReadonlyArray<ScriptFate>) {
+  const workers: Array<{ terminated: boolean }> = [];
+  const startLayoutWorker = (): RpcPort => {
+    const fate = fates[workers.length] ?? "arrives";
+    const state = { terminated: false };
+    workers.push(state);
+    const main = fate === "arrives" ? longAnswerWorker() : loopbackPorts()[0];
+    return {
+      postMessage: (message, transfer) => main.postMessage(message, transfer),
+      addEventListener: (type, listener) => main.addEventListener(type, listener),
+      onFailure: (listener) => {
+        if (fate === "doesn't load") queueMicrotask(() => listener(LAYOUT_SCRIPT_UNLOADED));
+      },
+      terminate: () => {
+        state.terminated = true;
+      },
+    };
+  };
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+      startLayoutWorker,
+      layoutDrive: NO_DRIVE,
+    }),
+  );
+  await container.get(ENGINE_MODULES).module("layout");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const layout = container.get(LAYOUT_MODULE);
+  const states: string[] = [];
+  const install = () => layout.install().then(({ state }) => states.push(state));
+  return { workers, states, install };
+}
+
+it("ends a layout worker that hasn't started within the link's silence limit and starts another when asked again, which then loads and isn't timed out", async () => {
+  const { workers, states, install } = await startedThrough(["never arrives"]);
+  const first = install();
+  await vi.advanceTimersByTimeAsync(LINK_SILENCE_LIMIT_MS - 1);
+  const justBefore = [...states];
+  await vi.advanceTimersByTimeAsync(1);
+  await first;
+  await install();
+  await vi.advanceTimersByTimeAsync(10 * LINK_SILENCE_LIMIT_MS);
+
+  expect({ justBefore, states, workers }).toEqual({
+    justBefore: [],
+    states: ["unreachable", "loaded"],
+    workers: [{ terminated: true }, { terminated: false }],
+  });
+});
+
+it("asks to be tried again while the layout worker's script doesn't load, up to four times in a row while the browser is online and without counting the ones it was offline for", async () => {
+  const online = await startedThrough(Array.from({ length: 4 }, () => "doesn't load" as const));
+  for (let k = 0; k < 4; k++) await online.install();
+  vi.useRealTimers();
+  vi.stubGlobal("navigator", { onLine: false });
+  const offline = await startedThrough(Array.from({ length: 6 }, () => "doesn't load" as const));
+  for (let k = 0; k < 7; k++) await offline.install();
+
+  expect({ online: online.states, offline: offline.states }).toEqual({
+    online: ["unreachable", "unreachable", "unreachable", "failed"],
+    offline: [...Array.from({ length: 6 }, () => "unreachable"), "loaded"],
+  });
 });

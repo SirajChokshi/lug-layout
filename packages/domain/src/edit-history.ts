@@ -570,6 +570,56 @@ export class EditHistory {
     this.signalFollower = follower;
   }
 
+  private beforeFirstChange: (() => void) | null = null;
+  private earlier: {
+    readonly placements: ReadonlyMap<string, Ref>;
+    readonly consists: ReadonlyMap<string, TrainRef>;
+  } | null = null;
+
+  watchFirstChange(callback: (() => void) | null): void {
+    this.beforeFirstChange = callback;
+    if (callback !== null) this.earlier = null;
+  }
+
+  private changing(): void {
+    const callback = this.beforeFirstChange;
+    this.beforeFirstChange = null;
+    callback?.();
+  }
+
+  rememberEarlier(
+    names: HistoryNames,
+    binding: HistoryBinding,
+    placements: Iterable<PlacementRef>,
+  ): void {
+    this.beforeFirstChange = null;
+    const refs = new Map<string, Ref>();
+    for (const placement of placements) {
+      const handle = placement.handle;
+      if (handle?.live) {
+        try {
+          refs.set(this.placementKey(handle, names), this.own(placement));
+        } catch {
+          continue;
+        }
+      }
+    }
+    const trains = new Map<string, TrainRef>();
+    const keys = keyed(binding.consists(), (handle) =>
+      consistKey(namedConsist(handle.pose, names)),
+    );
+    for (const [handle, key] of keys) {
+      const ref = binding.consistRef(handle);
+      if (ref !== null) trains.set(key, this.ownConsist(ref));
+    }
+    this.earlier = { placements: refs, consists: trains };
+  }
+
+  forgetEarlier(): void {
+    this.beforeFirstChange = null;
+    this.earlier = null;
+  }
+
   constructor(
     private readonly world: World,
     private readonly trains: ConsistLayout = new ConsistLayout(),
@@ -835,6 +885,7 @@ export class EditHistory {
   }
 
   private record(edit: Edit): AppliedEdit {
+    this.changing();
     if (edit.changes.length > 0 && !edit.stations && this.signalFollower) {
       const stations = this.signalFollower(edit.changes);
       if (stations) edit = { ...edit, stations };
@@ -939,14 +990,26 @@ export class EditHistory {
     }
   }
 
-  restoreStored(stored: StoredHistory, names: HistoryNames, binding: HistoryBinding): boolean {
-    if (this.done.length > 0 || this.undone.length > 0) return false;
+  restoreStored(
+    stored: StoredHistory,
+    names: HistoryNames,
+    binding: HistoryBinding,
+    merge = false,
+  ): boolean {
+    const earlier = merge ? this.earlier : null;
+    if (merge && earlier === null) return false;
+    if (!merge && (this.done.length > 0 || this.undone.length > 0)) return false;
     try {
       const consistHandles = byKey(
         keyed(binding.consists(), (handle) => consistKey(namedConsist(handle.pose, names))),
       );
       const refs = stored.placements.map((key) => {
         if (key === null) return new Ref(this);
+        if (earlier !== null) {
+          const ref = earlier.placements.get(key);
+          if (!ref) throw new Error("a kept placement is gone");
+          return ref;
+        }
         const handle = this.handleOfKey(key, names);
         if (!handle) throw new Error("a kept placement is gone");
         const adopted = binding.placementRef(handle);
@@ -955,6 +1018,11 @@ export class EditHistory {
       });
       const trains = stored.consists.map((key) => {
         if (key === null) return new TrainRef(this);
+        if (earlier !== null) {
+          const ref = earlier.consists.get(storedConsistKey(key));
+          if (!ref) throw new Error("a kept train is gone");
+          return ref;
+        }
         const handle = consistHandles.get(storedConsistKey(key));
         if (!handle) throw new Error("a kept train is gone");
         const adopted = binding.consistRef(handle);
@@ -1018,14 +1086,20 @@ export class EditHistory {
         serials.set(edit, kept.serial);
         return edit;
       };
-      const kept = newestSteps(stored.done, stored.undone);
+      const changed = merge && (this.done.length > 0 || this.undone.length > 0);
+      const kept = newestSteps(stored.done, changed ? [] : stored.undone);
       const done = kept.done.map(decode);
       const undone = kept.undone.map(decode);
+      if (changed) {
+        for (const edit of [...this.done, ...this.undone]) {
+          this.serials.set(edit, (this.serials.get(edit) ?? 0) + stored.recorded);
+        }
+      }
       for (const [edit, serial] of serials) this.serials.set(edit, serial);
-      this.recorded = stored.recorded;
+      this.recorded = stored.recorded + (changed ? this.recorded : 0);
       this.changes += 1;
-      this.done.push(...done);
-      this.undone.push(...undone);
+      this.done.unshift(...done);
+      if (!changed) this.undone.push(...undone);
       return true;
     } catch {
       return false;
@@ -1078,6 +1152,7 @@ export class EditHistory {
   }
 
   undo(): AppliedEdit | null {
+    if (this.done.length > 0) this.changing();
     const edit = this.done.pop();
     if (!edit) return null;
     this.changes += 1;
@@ -1086,6 +1161,7 @@ export class EditHistory {
   }
 
   redo(): AppliedEdit | null {
+    if (this.undone.length > 0) this.changing();
     const edit = this.undone.pop();
     if (!edit) return null;
     this.changes += 1;

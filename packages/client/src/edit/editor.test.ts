@@ -229,7 +229,12 @@ import {
 import { ROOM_AREA } from "../sheets/sheet-areas.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LAYOUT_PENDING, LayoutTrackEngine } from "../layout/layout-link.ts";
+import {
+  LAYOUT_PENDING,
+  LAYOUT_SCRIPT_UNLOADED,
+  LayoutTrackEngine,
+  type LayoutWorkerFactory,
+} from "../layout/layout-link.ts";
 import { TRACK_REASON, TRACK_REMEDY } from "./track-reasons.ts";
 import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { heightText, sizeText } from "./size-labels.ts";
@@ -1369,6 +1374,69 @@ it.each([
   },
   120_000,
 );
+
+it("starts in a browser that blocks the site's data, saying the world can't be stored", async () => {
+  const refused = new DOMException("The operation is insecure.", "SecurityError");
+  vi.stubGlobal("BroadcastChannel", function RefusedChannel() {
+    throw refused;
+  });
+  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const blocked = new IDBFactory();
+    blocked.open = () => {
+      throw refused;
+    };
+    bound.rebind(INDEXED_DB).toConstantValue(blocked);
+  });
+  const { status, storageError } = editor.snapshot();
+
+  expect({ status, storageError }).toEqual({
+    status: "ready",
+    storageError: "The operation is insecure",
+  });
+}, 120_000);
+
+it("keeps waiting for a layout worker whose script doesn't load, saying so, and opens the world once it does, never stopping on an error", async () => {
+  const seen = new Set<string>();
+  let workers = 0;
+  const { editor } = await startEditor(
+    [PLACEABLE_SET],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const start = bound.get<LayoutWorkerFactory>(LAYOUT_WORKER);
+      bound.rebind(LAYOUT_WORKER).toConstantValue(() => {
+        workers++;
+        if (workers > 2) return start();
+        return {
+          postMessage: () => undefined,
+          addEventListener: () => undefined,
+          onFailure: (listener: (reason: string) => void) =>
+            queueMicrotask(() => listener(LAYOUT_SCRIPT_UNLOADED)),
+        };
+      });
+      const starting = bound.get(EDITOR);
+      starting.subscribe(() => {
+        const { status, startNotice } = starting.snapshot();
+        seen.add(`${status} ${startNotice ?? "none"}`);
+        if (startNotice === "engine-waiting") starting.retryStart();
+      });
+    },
+  );
+
+  expect({
+    workers,
+    stoppedOnError: [...seen].some((state) => state.startsWith("error")),
+    saidItsWaiting: seen.has("loading engine-waiting"),
+    status: editor.snapshot().status,
+    layout: editor.snapshot().engine.layout.state,
+  }).toEqual({
+    workers: 3,
+    stoppedOnError: false,
+    saidItsWaiting: true,
+    status: "ready",
+    layout: "loaded",
+  });
+}, 120_000);
 
 it("stops on a layout module its url doesn't serve, naming the answer, and says to reload", async () => {
   const layoutUrl = "/assets/brick-layout-gone.wasm";
@@ -8528,6 +8596,79 @@ describe("a reopened world whose own models are still importing", () => {
     240_000,
   );
 
+  it("recovers saved undo after switching plans, failing to read history, and editing", async () => {
+    const factory = new IDBFactory();
+    const authoring = await storingEditor(factory);
+    await importUserFile(
+      authoring.editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    const plans = authoring.container.get(PLAN_SERVICE);
+    const hall = {
+      name: "Hall",
+      roomWidthMm: 4000,
+      roomDepthMm: 3000,
+      originChunkX: 0,
+      originChunkZ: 0,
+    };
+    const first = plans.createPlan(hall);
+    plans.createPlan({ ...hall, name: "Annex", originChunkX: 2 });
+    await placer(authoring.editor, authoring.backend)(BASEPLATE, 0, 0);
+    await authoring.editor.saveWorld();
+    const undoDepth = authoring.editor.snapshot().history.undoDepth;
+    const id = authoring.editor.snapshot().world?.id ?? "";
+    const repository = authoring.container.get(WORLD_REPOSITORY);
+    const original = await repository.undoHistory(id);
+    const read = repository.undoHistory.bind(repository);
+    let failing = true;
+    let failures = 0;
+    let loadingFinished = false;
+    const originalRead = (Object.getPrototypeOf(repository) as typeof repository).undoHistory;
+    const spy = vi
+      .spyOn(Object.getPrototypeOf(repository) as typeof repository, "undoHistory")
+      .mockImplementation(async function (this: typeof repository, world: string, owner?: string) {
+        if (failing && world === id) {
+          if (loadingFinished) failures += 1;
+          throw new Error("temporary read failure");
+        }
+        return originalRead.call(this, world, owner);
+      });
+    const imports = Promise.withResolvers<void>();
+    try {
+      const { editor, backend, container } = await heldEditor(
+        factory,
+        imports.promise,
+        (name) => name === "my-cottage.mpd",
+      );
+      await modelsIn(editor);
+      container.get(PLAN_SERVICE).activatePlan(first);
+      await editor.saveWorld();
+      loadingFinished = true;
+      imports.resolve();
+      await vi.waitFor(() => expect(failures).toBeGreaterThan(0), { timeout: 60_000 });
+      await placer(editor, backend)(BASEPLATE, 1280, 0);
+      editor.chooseItem(null);
+      await editor.saveWorld();
+      expect(await storedUndoRecord(factory, id)).toEqual(original);
+      failing = false;
+      await vi.waitFor(
+        async () => {
+          const saved = (await read(id)) as KeptUndoHistory;
+          if (saved.history.done.length !== undoDepth + 1)
+            throw new Error("undo history is not saved");
+        },
+        { timeout: 15_000 },
+      );
+      expect(editor.snapshot().history.undoDepth).toBe(undoDepth + 1);
+      expect(container.get(PLAN_SERVICE).activePlanId()).toBe(first);
+    } finally {
+      failing = false;
+      spy.mockRestore();
+      imports.resolve();
+    }
+  }, 240_000);
+
   it.each([false, true])(
     "keeps saved undo when switching plans while placed models load (unplaced model: %s)",
     async (unplaced) => {
@@ -8618,12 +8759,12 @@ describe("a reopened world whose own models are still importing", () => {
     const reading = Promise.withResolvers<unknown>();
     const actual = repository.undoHistory.bind(repository);
     let held = true;
-    vi.spyOn(repository, "undoHistory").mockImplementation((id) => {
+    vi.spyOn(repository, "undoHistory").mockImplementation((id, owner) => {
       if (id === first && held) {
         held = false;
         return reading.promise;
       }
-      return actual(id);
+      return actual(id, owner);
     });
     imports.resolve();
     await vi.waitFor(() => expect(held).toBe(false), { timeout: 60_000 });
@@ -8699,9 +8840,13 @@ describe("a reopened world whose own models are still importing", () => {
     });
     imports.resolve();
     await vi.waitFor(() => expect(read).toHaveBeenCalled(), { timeout: 60_000 });
-    await editor.saveWorld();
+    const saving = editor.saveWorld();
+    await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("saved"), {
+      timeout: 60_000,
+    });
     const saved = editor.snapshot().world?.save;
     reading.resolve();
+    await saving;
 
     const reloaded = (await storingEditor(factory)).editor;
     await vi.waitFor(() => expect(reloaded.snapshot().history.undoDepth).toBe(1), {
@@ -10961,7 +11106,20 @@ async function undoRestorationEditors() {
     });
   const first = await open();
   const repository = first.container.get(WORLD_REPOSITORY);
-  return { first, open, repository };
+  return { first, open, repository, factory };
+}
+
+async function storedUndoRecord(factory: IDBFactory, id: string): Promise<unknown> {
+  const db = await openedDatabase(factory, `brr-world-${id}`);
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = db.transaction("sheet-sets").objectStore("sheet-sets").get("undo-history");
+      request.addEventListener("success", () => resolve(request.result));
+      request.addEventListener("error", () => reject(request.error));
+    });
+  } finally {
+    db.close();
+  }
 }
 
 async function undoTrainSet(): Promise<Uint8Array> {
@@ -11628,6 +11786,283 @@ it("refuses to put a piece back while another model stands in its seat, and leav
   }).toEqual({ put: false, refused: true, placed: before });
 });
 
+it.each(["save", "edit", "switch", "delete"] as const)(
+  "preserves a builder's undo history after a failed read and then does %s",
+  async (action) => {
+    const { first, open, repository, factory } = await undoRestorationEditors();
+    const { editor, backend } = first;
+    const set = await importUserFile(editor, MY_STATION_PLATFORM, myStationPlatform());
+    await placer(editor, backend)(BASEPLATE, 0, 0);
+    await placer(editor, backend)(set, 1280, 0);
+    editor.chooseItem(null);
+    const world = editor.snapshot().world?.id ?? "";
+    await editor.saveWorld();
+    const original = (await repository.undoHistory(world)) as KeptUndoHistory;
+    expect(original.history.done.map((edit) => edit.kind)).toEqual(["place", "place"]);
+
+    const prototype = Object.getPrototypeOf(repository) as typeof repository;
+    const read = prototype.undoHistory;
+    let failing = true;
+    let failures = 0;
+    const spy = vi.spyOn(prototype, "undoHistory").mockImplementation(async function (
+      this: typeof repository,
+      id: string,
+      owner?: string,
+    ) {
+      if (failing && id === world) {
+        failures += 1;
+        throw new Error("temporary read failure");
+      }
+      return read.call(this, id, owner);
+    });
+    const stored = async (id: string) =>
+      read.call(repository, id) as Promise<KeptUndoHistory | null>;
+    try {
+      const current = await open();
+      const next = current.editor;
+      if (next.snapshot().world?.id !== world) await next.openWorld(world);
+      await vi.waitFor(() => expect(failures).toBeGreaterThan(0));
+
+      const actual: unknown[] = [];
+      const expected: unknown[] = [];
+      switch (action) {
+        case "save": {
+          await next.renameWorld(world, "Renamed after failed read");
+          await next.saveWorld();
+          actual.push(await stored(world));
+          expected.push(original);
+          failing = false;
+          await vi.waitFor(
+            () => {
+              if (next.snapshot().history.undoDepth !== 2)
+                throw new Error("undo history is not restored");
+            },
+            {
+              timeout: 10_000,
+            },
+          );
+          actual.push(await stored(world));
+          expected.push(original);
+          break;
+        }
+        case "edit": {
+          const copy = next.placedCopies(new Set([set]))[0];
+          if (!copy) throw new Error("the imported set isn't placed");
+          next.selectPlacements([copy.key]);
+          next.deleteSelection(0);
+          await vi.waitFor(() => {
+            if (placedRefs(next).length !== 1)
+              throw new Error("unexpected number of placed models");
+          });
+          await next.saveWorld();
+          actual.push(await storedUndoRecord(factory, world));
+          expected.push(original);
+          failing = false;
+          await vi.waitFor(
+            async () => {
+              const kinds = (await stored(world))?.history.done.map((edit) => edit.kind);
+              if (kinds?.join(",") !== "place,place,remove")
+                throw new Error("undo history is not saved");
+            },
+            { timeout: 10_000 },
+          );
+          next.undo(0);
+          await vi.waitFor(() => {
+            if (placedRefs(next).length !== 2)
+              throw new Error("unexpected number of placed models");
+          });
+          next.undo(0);
+          await vi.waitFor(() => {
+            if (placedRefs(next).length !== 1)
+              throw new Error("unexpected number of placed models");
+          });
+          next.undo(0);
+          await vi.waitFor(() => {
+            if (placedRefs(next).length !== 0)
+              throw new Error("unexpected number of placed models");
+          });
+          break;
+        }
+        case "switch": {
+          await next.newWorld("Second");
+          const second = next.snapshot().world?.id ?? "";
+          await placer(next, current.backend)(BASEPLATE, 0, 0);
+          next.chooseItem(null);
+          await next.saveWorld();
+          failing = false;
+          await new Promise<void>((resolve) => setTimeout(resolve, 1200));
+          actual.push(next.snapshot().history.undoDepth);
+          expected.push(1);
+          actual.push((await stored(second))?.history.done.map((edit) => edit.kind));
+          expected.push(["place"]);
+          actual.push(await stored(world));
+          expected.push(original);
+          await next.openWorld(world);
+          await vi.waitFor(() => {
+            if (next.snapshot().history.undoDepth !== 2)
+              throw new Error("undo history is not restored");
+          });
+          break;
+        }
+        case "delete": {
+          actual.push(await next.deleteWorld(world));
+          expected.push(true);
+          failing = false;
+          await new Promise<void>((resolve) => setTimeout(resolve, 1200));
+          actual.push((await repository.list()).some((item) => item.id === world));
+          expected.push(false);
+          actual.push((await stored(world)) ?? null);
+          expected.push(null);
+          break;
+        }
+        default: {
+          const unhandled: never = action;
+          throw new Error(`unhandled action ${String(unhandled)}`);
+        }
+      }
+      expect(actual).toEqual(expected);
+    } finally {
+      failing = false;
+      spy.mockRestore();
+    }
+  },
+  240_000,
+);
+
+it("discards unread undo history after leaving an edited world, even if its added model can't load", async () => {
+  const { first, open, repository, factory } = await undoRestorationEditors();
+  await placer(first.editor, first.backend)(BASEPLATE, 0, 0);
+  first.editor.chooseItem(null);
+  await first.editor.saveWorld();
+  const world = first.editor.snapshot().world?.id ?? "";
+  const original = await repository.undoHistory(world);
+  expect(original).not.toBeNull();
+
+  const prototype = Object.getPrototypeOf(repository) as typeof repository;
+  const read = prototype.undoHistory;
+  let failing = true;
+  let failures = 0;
+  const spy = vi.spyOn(prototype, "undoHistory").mockImplementation(async function (
+    this: typeof repository,
+    id: string,
+    owner?: string,
+  ) {
+    if (failing && id === world) {
+      failures += 1;
+      throw new Error("temporary read failure");
+    }
+    return read.call(this, id, owner);
+  });
+  try {
+    const current = await open();
+    const next = current.editor;
+    if (next.snapshot().world?.id !== world) await next.openWorld(world);
+    await vi.waitFor(() => expect(failures).toBeGreaterThan(0));
+    const set = await importUserFile(next, MY_STATION_PLATFORM, myStationPlatform());
+    await placer(next, current.backend)(set, 1280, 0);
+    next.chooseItem(null);
+    await vi.waitFor(() => expect(placedRefs(next)).toHaveLength(2));
+    await next.saveWorld();
+    const edited = await repository.read(world);
+    expect(await storedUndoRecord(factory, world)).toEqual(original);
+    await next.newWorld("Second");
+    failing = false;
+
+    const sha256 = importedSha256(set);
+    const file = await repository.importedFile(sha256);
+    if (!file) throw new Error("the imported model's file wasn't stored");
+    await loseStoredImport(factory, sha256);
+
+    const reopened = (await open()).editor;
+    await reopened.openWorld(world);
+    await modelsIn(reopened);
+    await vi.waitFor(() =>
+      expect(reopened.snapshot().fileError).toEqual(
+        expect.stringContaining("opened without some of its models"),
+      ),
+    );
+    await vi.waitFor(() => expect(placedRefs(reopened)).toHaveLength(1));
+    await reopened.saveWorld();
+    expect(reopened.snapshot().history).toMatchObject({ undoDepth: 0, redoDepth: 0 });
+    reopened.undo(0);
+    expect(placedRefs(reopened)).toHaveLength(1);
+    const after = await repository.read(world);
+    expect(after.ok && after.value.shards).toEqual(edited.ok && edited.value.shards);
+
+    await repository.putImportedFiles([file]);
+    const restored = (await open()).editor;
+    await restored.openWorld(world);
+    await modelsIn(restored);
+    await vi.waitFor(() => expect(placedRefs(restored)).toHaveLength(2));
+    await restored.saveWorld();
+    expect(restored.snapshot().history).toMatchObject({ undoDepth: 0, redoDepth: 0 });
+  } finally {
+    failing = false;
+    spy.mockRestore();
+  }
+}, 240_000);
+
+it("saves a new edit's undo history when leaving a world before its undo history is read", async () => {
+  const { first, open, repository, factory } = await undoRestorationEditors();
+  const set = await importUserFile(first.editor, MY_STATION_PLATFORM, myStationPlatform());
+  await placer(first.editor, first.backend)(set, 1280, 0);
+  await placer(first.editor, first.backend)(BASEPLATE, 0, 1280);
+  first.editor.chooseItem(null);
+  const world = first.editor.snapshot().world?.id ?? "";
+  await first.editor.saveWorld();
+  const original = (await repository.undoHistory(world)) as KeptUndoHistory;
+  expect(original.history.done).toHaveLength(2);
+
+  const sessions = WorldSession.prototype as unknown as {
+    restoreUndoHistory(id: string, ...rest: unknown[]): Promise<void>;
+  };
+  const restore = sessions.restoreUndoHistory;
+  const gate = Promise.withResolvers<void>();
+  const reached = Promise.withResolvers<void>();
+  let holding = true;
+  let delayed: Promise<void> | undefined;
+  const delay = vi.spyOn(sessions, "restoreUndoHistory").mockImplementation(function (
+    this: typeof sessions,
+    id: string,
+    ...rest: unknown[]
+  ) {
+    if (holding && id === world) {
+      holding = false;
+      reached.resolve();
+      delayed = gate.promise.then(() => restore.call(this, id, ...rest));
+      return Promise.resolve();
+    }
+    return restore.call(this, id, ...rest);
+  });
+  try {
+    const next = (await open()).editor;
+    await reached.promise;
+    expect(next.snapshot().world?.id).toBe(world);
+    const copy = next.placedCopies(new Set([set]))[0];
+    if (!copy) throw new Error("the imported set isn't placed");
+    next.selectPlacements([copy.key]);
+    next.deleteSelection(0);
+    await vi.waitFor(() => expect(placedRefs(next)).toHaveLength(1));
+    await vi.waitFor(
+      () =>
+        expect(next.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
+      { timeout: 30_000 },
+    );
+    expect(await storedUndoRecord(factory, world)).toEqual(original);
+    await next.newWorld("Second");
+    const saved = (await repository.undoHistory(world)) as KeptUndoHistory;
+    expect(saved.history.done.map((edit) => edit.kind)).toEqual(["remove"]);
+    gate.resolve();
+    await delayed;
+    await next.openWorld(world);
+    await vi.waitFor(() => expect(next.snapshot().history.undoDepth).toBe(1));
+  } finally {
+    gate.resolve();
+    await delayed;
+    delay.mockRestore();
+  }
+}, 240_000);
+
 describe("a piece that something else depends on stays in its set", () => {
   it("refuses to take the worker out of a placed 7936-1 while a train stands on the set's track, naming the train, and leaves the world as it was", async () => {
     const { editor, container, pieceOfSet, train } = await levelCrossingWithACaboose();
@@ -12247,7 +12682,9 @@ it("retries a kiosk's failed custom-part merge at idle, and after a swap fails t
   const tookOut = await k.editor.takeOutSelected(0);
   await vi.waitFor(() => expect(k.kiosk().parts.count).toBe(3), { timeout: 60_000 });
 
-  expect({ afterIdle, failed, tookOut, restCustom: k.custom() }).toEqual({
+  const told = k.editor.snapshot().catalogError;
+
+  expect({ afterIdle, failed, tookOut, restCustom: k.custom(), told }).toEqual({
     afterIdle: { custom: 1, imports: 2 },
     failed: {
       placed: 0,
@@ -12256,6 +12693,53 @@ it("retries a kiosk's failed custom-part merge at idle, and after a swap fails t
     },
     tookOut: true,
     restCustom: 1,
+    told: null,
+  });
+}, 240_000);
+
+it("says nothing when the credits or the custom parts of a kiosk nobody has opened fail to download in the background", async () => {
+  vi.stubGlobal("requestIdleCallback", (run: () => void) => setTimeout(run, 0));
+  const failures = { manifest: 0, record: 0, merge: 0 };
+  let recordFails = true;
+  const background = async (): Promise<string | null> => {
+    const { editor } = await startEditor([PLACEABLE_SET], undefined, [], (bound) => {
+      const loader = new WithFixtureModels(bound.get(PART_BUNDLE_LOADER), [SYNTHETIC_KIOSK]);
+      const loadRecord = loader.loadModelRecord.bind(loader);
+      loader.loadModelRecord = (lod, name) => {
+        if (name !== SYNTHETIC_KIOSK || !recordFails) return loadRecord(lod, name);
+        failures.record++;
+        return Promise.reject(new TypeError("Failed to fetch"));
+      };
+      const loadManifest = loader.loadManifest.bind(loader);
+      loader.loadManifest = (lod) => {
+        if (failures.manifest > 0) return loadManifest(lod);
+        failures.manifest++;
+        return Promise.reject(new TypeError("Failed to fetch"));
+      };
+      bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+      const importer = new InThreadModelImporter(loader, servedConnectors(loader));
+      importer.importText = () => {
+        failures.merge++;
+        return Promise.reject(new TypeError("Failed to fetch"));
+      };
+      bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+    });
+    await vi.waitFor(
+      () => expect(recordFails ? failures.record === 1 : failures.merge === 2).toBe(true),
+      { timeout: 60_000 },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return editor.snapshot().catalogError;
+  };
+
+  const unread = await background();
+  recordFails = false;
+  const unmerged = await background();
+
+  expect({ unread, unmerged, failures }).toEqual({
+    unread: null,
+    unmerged: null,
+    failures: { manifest: 1, record: 1, merge: 2 },
   });
 }, 240_000);
 

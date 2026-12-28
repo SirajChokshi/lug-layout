@@ -10,7 +10,7 @@ import {
 import { act, cleanup, render } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { useChromeSnapshot, useShellSnapshot, type ShellSnapshot } from "./use-editor.ts";
 
 afterEach(cleanup);
@@ -151,4 +151,40 @@ it("keeps the toolbar and selection panel on their snapshot while only the point
 
   act(() => feed.publish({ ...overTable, hoveredTable: null }));
   expect(shown.at(-1)?.hoveredTable).toBeNull();
+});
+
+it("paces the shell's redraws while models arrive in an opening world, and shows the world's opening ending and other changes at once", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  try {
+    const first = startingSnapshot();
+    const feed = new SnapshotFeed(first);
+    const shown: ShellSnapshot[] = [];
+    function Shell() {
+      shown.push(useShellSnapshot(feed));
+      return null;
+    }
+    render(createElement(Shell));
+    const opening = { ...first, opening: { models: 3, imported: 0 } };
+    act(() => feed.publish(opening));
+    expect(shown.at(-1)).toBe(opening);
+
+    const arrived = { ...opening, opening: { models: 3, imported: 1 }, studChecks: 1 };
+    act(() => feed.publish(arrived));
+    act(() => feed.publish({ ...arrived, opening: { models: 3, imported: 2 } }));
+    expect(shown.at(-1)).toBe(opening);
+    act(() => vi.advanceTimersByTime(250));
+    expect(shown.at(-1)?.opening?.imported).toBe(2);
+
+    const latest = feed.snapshot();
+    const changed = { ...latest, mode: "place" as const };
+    act(() => feed.publish(changed));
+    expect(shown.at(-1)).toBe(changed);
+
+    act(() => feed.publish({ ...changed, opening: { models: 3, imported: 3 } }));
+    const opened = { ...feed.snapshot(), opening: null };
+    act(() => feed.publish(opened));
+    expect(shown.at(-1)).toBe(opened);
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -11,7 +11,9 @@ import {
   type FlushBakesRequest,
   type ImportWorkerPlaced,
   type ImportWorkerBundleParts,
+  type ImportWorkerFlushed,
   type ImportWorkerProgress,
+  type ImportWorkerStarted,
   type ImportWorkerRequest,
   type ImportProgressListener,
   type ImportWorkerResponse,
@@ -81,7 +83,9 @@ export class ImportWorkerHost {
     | ImportWorkerResponse
     | ImportWorkerPlaced
     | ImportWorkerProgress
+    | ImportWorkerStarted
     | ImportWorkerBundleParts
+    | ImportWorkerFlushed
     | ModelTableResponse,
     | ImportWorkerRequest
     | RollingDiagnosticsRequest
@@ -263,7 +267,14 @@ export class ImportWorkerHost {
           this.service.prefetchRecords(message).catch(() => undefined);
           return;
         case "flushBakes":
-          void this.bakeWrites.flush();
+          if (message.acknowledge === true) {
+            void this.bakeWrites
+              .flush()
+              .catch(() => undefined)
+              .then(() => this.endpoint.post({ kind: "flushed" }));
+          } else {
+            void this.bakeWrites.flush();
+          }
           return;
         default: {
           const unhandled: never = message;
@@ -271,6 +282,7 @@ export class ImportWorkerHost {
         }
       }
     });
+    this.endpoint.post({ kind: "started" });
   }
 
   private replyModelTable(id: number, { staged }: ModelTableRequest): void {
