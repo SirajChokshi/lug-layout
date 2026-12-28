@@ -62414,6 +62414,62 @@ it("keeps the zoom a builder took in Play when they click the train they already
   });
 }, 240_000);
 
+const SEEN_FROM_THE_SIDE_LDU = 400;
+const ROUTE_LINE_STEP_LDU = (RAMP_PLATES_A_STEP * PLATE_LDU) / 4;
+
+it("marks a station where the pointer meets raised track seen from the side, stands its marker on the rails there, and draws a train's route up the ramp instead of in steps", async () => {
+  const { editor, backend, container, catalog } = await startEditor(
+    [CABOOSE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(new InThreadSim()),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.setTrackBuildPiers(false);
+  dragTrack(editor, backend, [-64 * STUD, 0], [-16 * STUD, 0]);
+  editor.setTrackRampPlates(RAMP_PLATES_A_STEP);
+  editor.raiseTrack(RAMP_TOP_PLATES);
+  dragTrack(editor, backend, [-16 * STUD, 0], [96 * STUD, 0]);
+  editor.dropTrackEnd();
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, CABOOSE);
+  await placer(editor, backend)(CABOOSE, -40 * STUD, 0);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  const railTopY = container.get(RAIL_YARD).rails()?.railTopY ?? Number.NaN;
+  const marked = (xStuds: number, liftLdu: number) => {
+    const y = railTopY + liftLdu + SEEN_FROM_THE_SIDE_LDU;
+    vi.spyOn(backend, "rayThrough").mockImplementationOnce((_ndcX, _ndcY, out) =>
+      out.set([xStuds * STUD, y, SEEN_FROM_THE_SIDE_LDU, 0, -1, -1]),
+    );
+    if (!play.click(0, 0)) return null;
+    const station = play.snapshot().stations.at(-1);
+    return station && [station.x / STUD, station.y - railTopY];
+  };
+  const onTheRamp = [8, 3 * PLATE_LDU] as const;
+  const onTop = [72, RAMP_TOP_PLATES * PLATE_LDU] as const;
+
+  await play.start();
+  play.setMarkingStations(true);
+  const stations = [marked(...onTheRamp), marked(...onTop)];
+  play.setMarkingStations(false);
+  play.route(0, 0);
+  await vi.waitFor(() => expect(play.snapshot().trains[0]?.route).toBe(0));
+  const lines = play.routeLines();
+  const lifts: number[] = [];
+  vi.spyOn(backend, "projectToNdc").mockImplementation((_x, y) => lifts.push(y - railTopY));
+  play.projectRouteLines(new Float64Array(lines.points * 3));
+  play.stop();
+
+  expect(stations).toEqual([onTheRamp, onTop]);
+  expect([...new Set(lifts.map(Math.round))].toSorted((a, b) => a - b)).toEqual(
+    Array.from(
+      { length: (RAMP_TOP_PLATES * PLATE_LDU) / ROUTE_LINE_STEP_LDU + 1 },
+      (_, step) => step * ROUTE_LINE_STEP_LDU,
+    ),
+  );
+}, 120_000);
+
 const CANTILEVER_COLUMN_BRICKS = 3;
 const CANTILEVER_ARM_PLATES = 13;
 const CANTILEVER_ARM_STEP_LDU = 240;
