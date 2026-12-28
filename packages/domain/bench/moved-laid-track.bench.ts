@@ -119,6 +119,8 @@ function check(shift: number): number {
     floats[floatAt + 1] = z - HALF_WIDTH;
     floats[floatAt + 2] = x + 320;
     floats[floatAt + 3] = z + HALF_WIDTH;
+    floats[floatAt + 4] = 0;
+    floats[floatAt + 5] = 0;
     wordAt += PLAN_PIECE_WORDS;
     floatAt += PLAN_PIECE_FLOATS;
   }

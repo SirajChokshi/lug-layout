@@ -14451,16 +14451,25 @@ async function myOffGridSiding() {
 
 type SidingEditor = Awaited<ReturnType<typeof myOffGridSiding>>;
 
-async function crossedAtOrigin({ editor, backend, catalog, siding }: SidingEditor): Promise<void> {
+async function crossedAtOrigin({ editor, backend, catalog, siding }: SidingEditor) {
   await placer(editor, backend)(siding, 0, 0);
   editor.chooseItem(TRACK_ITEM_ID);
-  heldTrackStroke(
+  const stroke = heldTrackStroke(
     editor,
     backend,
     catalog,
     polyline(ACROSS_MY_SIDING_STUDS).map(([x, z]) => [x * STUD, z * STUD] as const),
   );
   editor.chooseItem(null);
+  return stroke;
+}
+
+async function piecesOffTheTables(plans: IPlanService, planId: string) {
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  return plans
+    .issues(planId)
+    .filter(({ rule }) => rule === "trackOffTable")
+    .map(({ message }) => message.split(" overhangs")[0]);
 }
 
 const ON_MY_NUDGED_SIDING_Z = -5;
@@ -14489,6 +14498,46 @@ async function runFromMyNudgedSiding() {
   ]);
   editor.chooseItem(null);
   return { ...started, siding, place };
+}
+
+async function myYardWithASwitch(nudgeLdu: number) {
+  const started = await storingEditor(new IDBFactory());
+  const { editor, backend } = started;
+  const name = "my-yard-with-a-switch.ldr";
+  const yard = moduleFile(name, [
+    "1 2 0 0 420 1 0 0 0 1 0 0 0 1 3811.dat",
+    `1 72 -160 0 ${nudgeLdu} 1 0 0 0 1 0 0 0 1 74746.dat`,
+    `1 72 320 0 ${nudgeLdu} 1 0 0 0 1 0 0 0 1 75541-f1.dat`,
+  ]);
+  const place = settledPlacer(editor, backend);
+  await place(await importUserFile(editor, name, yard), 0, 0);
+  const branch = editor.dump().trackEnds.find(({ heading }) => heading % 4 !== 0);
+  if (!branch) throw new Error("my switch's branch isn't open");
+  return { ...started, place, branch };
+}
+
+type SwitchYard = Awaited<ReturnType<typeof myYardWithASwitch>>;
+
+function drawnOnFromMySwitch({ editor, backend, catalog, branch }: SwitchYard) {
+  const turn = (branch.heading * 2 * Math.PI) / ZETA16_ORDER;
+  const alongTheBranch = [-60, 300, 700, 1200].map(
+    (ldu) => [branch.xLdu + ldu * Math.cos(turn), branch.zLdu + ldu * Math.sin(turn)] as const,
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  const { title, detail } = heldTrackStroke(editor, backend, catalog, alongTheBranch);
+  editor.chooseItem(null);
+  const { laidTrack, trackEnds } = editor.dump();
+  return {
+    title,
+    detail,
+    laid: laidTrack.length,
+    offGrid: laidTrack.filter((piece) => piece.runFrame !== undefined).length,
+    ends: trackEnds
+      .map(({ xLdu, zLdu, heading }) =>
+        [xLdu - branch.xLdu, zLdu - branch.zLdu].map(Math.round).concat(heading).join(","),
+      )
+      .toSorted(),
+  };
 }
 
 async function mySidingCrossed(): Promise<SidingEditor> {
@@ -14781,6 +14830,61 @@ describe("track drawn across my own siding, which sits off the stud grid", () =>
     expect(editor.snapshot().track?.joins).toBe(9);
   }, 240_000);
 
+  it("is judged on the tables where it really lies, while it's held and once it's pasted", async () => {
+    const { editor, backend, container } = await mySidingCrossed();
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: 5120, minZ: -1280, maxX: 7680, maxZ: 1280 });
+    boxSelect(editor, backend, ...ALL_AROUND_MY_SIDING);
+    editor.copySelection();
+    const pastedAt = async (x: number, z: number) => {
+      editor.pasteClipboard();
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      const { detail } = toolHints(editor.snapshot());
+      editor.click(0, 0, 0);
+      const offTable = await piecesOffTheTables(plans, planId);
+      editor.undo(0);
+      return { detail, offTable };
+    };
+
+    expect(await pastedAt(6400, 0)).toEqual({ detail: null, offTable: [] });
+    expect(await pastedAt(6400, 640)).toEqual({
+      detail: "would overhang the tables",
+      offTable: [
+        expect.stringMatching(/^Track carried by my-off-grid-siding\.ldr/),
+        "Train Track 9V Crossing #7",
+      ],
+    });
+  }, 240_000);
+
+  it.each([
+    [
+      "a table it all fits on",
+      1300,
+      { detail: "takes 31 × 89 studs and fits on the 130 × 130-stud table", offTable: [] },
+    ],
+    [
+      "a table its last curve leaves",
+      1000,
+      {
+        detail:
+          "1 piece would overhang the tables; takes 31 × 89 studs and fits on the 100 × 100-stud table if you move it in",
+        offTable: ["Train Track 9V Curved #6"],
+      },
+    ],
+  ])(
+    "is judged on %s where it really lies, while it's drawn and once it's laid",
+    async (_, half, expected) => {
+      const mine = await myOffGridSiding();
+      const plans = mine.container.get(PLAN_SERVICE);
+      const { planId } = plans.drawTable({ minX: -half, minZ: -half, maxX: half, maxZ: half });
+      const { detail } = await crossedAtOrigin(mine);
+
+      expect({ detail, offTable: await piecesOffTheTables(plans, planId) }).toEqual(expected);
+    },
+    240_000,
+  );
+
   it("lets the siding be moved away on its own and put back where it joins the track", async () => {
     const { editor, backend } = await mySidingCrossed();
     const before = { poses: turnedPoses(editor), ends: trackEndsOf(editor) };
@@ -14812,6 +14916,39 @@ describe("track drawn across my own siding, which sits off the stud grid", () =>
     expect(undoneTrack).toEqual(drawn);
     expect({ poses: turnedPoses(editor), ends: trackEndsOf(editor) }).toEqual(turned);
     expect(trackByMySiding(editor, backend)).toEqual(drawn);
+  }, 240_000);
+
+  it.each([
+    ["leaves room for no more than one piece", 800, 1],
+    ["can be crossed at a joint further on", 1120, 4],
+  ])(
+    "goes on from my switch's branch towards a table seam that %s as it does on the stud grid",
+    async (_, seamX, laid) => {
+      const onTheGrid = await myYardWithASwitch(0);
+      const offTheGrid = await myYardWithASwitch(5);
+      const drawnTowardsTheSeam = (yard: SwitchYard) => {
+        const plans = yard.container.get(PLAN_SERVICE);
+        plans.drawTable({ minX: -3200, minZ: -3200, maxX: seamX, maxZ: 3200 });
+        plans.drawTable({ minX: seamX, minZ: -3200, maxX: 6400, maxZ: 3200 });
+        return drawnOnFromMySwitch(yard);
+      };
+      const drawn = drawnTowardsTheSeam(onTheGrid);
+
+      expect(drawn).toMatchObject({ laid, offGrid: 0 });
+      expect(drawnTowardsTheSeam(offTheGrid)).toEqual({ ...drawn, offGrid: laid });
+    },
+    240_000,
+  );
+
+  it("isn't called unsupported for a road plate that lies clear of it", async () => {
+    const yard = await myYardWithASwitch(5);
+    await yard.place("ldraw:44336p04@72", 2080, 640);
+
+    expect(drawnOnFromMySwitch(yard)).toMatchObject({
+      detail: "takes 62 × 32 studs",
+      laid: 4,
+      offGrid: 4,
+    });
   }, 240_000);
 
   it("joins both copies of a siding it's drawn between", async () => {

@@ -1,5 +1,6 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationWindows } from "@brr/config/allocation";
+import { WORLD_TRACK_FRAME } from "@brr/domain";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
@@ -95,6 +96,7 @@ it("checks a moved selection of over a thousand laid track pieces against its ta
     return {
       catalogIndex: (index) => catalogs[index] ?? 0,
       pose: (index) => poses[index] ?? POSE16_IDENTITY,
+      offset: () => WORLD_TRACK_FRAME,
     };
   });
   const regions = plans.tableRegions();
