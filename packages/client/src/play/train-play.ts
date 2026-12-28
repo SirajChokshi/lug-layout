@@ -44,6 +44,7 @@ import {
   EDITOR_CAMERA,
   LAYER_SERVICE,
   ENGINE_MODULES,
+  LAYOUT_LINK,
   OUTCOMES,
   PLACEABLE_CATALOG,
   RAIL_YARD,
@@ -60,6 +61,7 @@ import {
   TrainFraming,
   type PlayCameraMode,
 } from "./play-camera.ts";
+import { playObstacleQuery } from "./play-model-query.ts";
 import { playObstacles } from "./play-obstacles.ts";
 import {
   packSignalModels,
@@ -71,6 +73,7 @@ import {
   type SignalModel,
 } from "./play-signals.ts";
 import type { IEngineModules } from "../engine/engine-modules.ts";
+import type { LayoutLink } from "../layout/layout-link.ts";
 import { POSE_FRONT_PIVOT, POSE_REAR_PIVOT, rayMeetsVehicle } from "./vehicle-pick.ts";
 import { ConsistBodies } from "../trains/consist-bodies.ts";
 import {
@@ -338,6 +341,7 @@ const MANUAL_ROUTE = -1;
 const ROUTE_LINE_SAMPLES = 5;
 const ACCELERATION_LDU_PER_S2 = 150;
 const BRAKING_LDU_PER_S2 = 300;
+const LONGEST_SKID_LDU = MAX_SPEED_LDU_PER_S ** 2 / (2 * BRAKING_LDU_PER_S2);
 const SWITCH_PICK_RADIUS_LDU = 4 * STUD_LDU;
 const STATUS_INTERVAL_MS = 100;
 const ENGINE_SILENCE_LIMIT_MS = 10_000;
@@ -564,6 +568,7 @@ export class TrainPlay implements ITrainPlay {
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "subscribe">,
     @inject(ENGINE_MODULES) private readonly engine: IEngineModules,
+    @inject(LAYOUT_LINK) private readonly layoutLink: LayoutLink,
   ) {
     layers.subscribe(() => {
       if (this.state.status === "running") this.poseVehicles();
@@ -750,6 +755,7 @@ export class TrainPlay implements ITrainPlay {
               ? catalogPartTitle(part, () => this.catalog.parts())
               : `palette part ${index}`;
           },
+          select: playObstacleQuery(this.layoutLink, rails, LONGEST_SKID_LDU),
         })
       : null;
     const riding = new Set([...this.yard.ridingInstances().keys()].map((model) => model.id));

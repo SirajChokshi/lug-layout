@@ -1,5 +1,6 @@
 import type {
   BoundsGrowth,
+  PlayObstacleQuery,
   EditCheckOp,
   KernelAuthoredVehicle,
   KernelModelFrame,
@@ -928,6 +929,7 @@ export type EngineCall =
   | { readonly op: "upperParts"; readonly ticket: number; readonly input: Float64Array }
   | { readonly op: "verticalGaps"; readonly ticket: number; readonly input: Float64Array }
   | { readonly op: "crossingCheck"; readonly ticket: number; readonly input: Float64Array }
+  | { readonly op: "playObstacles"; readonly ticket: number; readonly query: PlayObstacleQuery }
   | { readonly op: "bodyBuild"; readonly ticket: number; readonly facts: BodyFacts }
   | {
       readonly op: "shapeMate";
@@ -1012,6 +1014,7 @@ export type EditorAnswer =
   | { readonly op: "upperParts"; readonly output: Float64Array | null }
   | { readonly op: "verticalGaps"; readonly gaps: Float64Array }
   | { readonly op: "crossingCheck"; readonly output: Float64Array }
+  | { readonly op: "playObstacles"; readonly output: Float64Array | null }
   | { readonly op: "shapeMate"; readonly out: Int32Array }
   | {
       readonly op: "bodyBuild";

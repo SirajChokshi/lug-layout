@@ -105,6 +105,8 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>) {
     brr_layout_out_floats: take("brr_layout_out_floats", 0),
     brr_layout_bounds_grow: take("brr_layout_bounds_grow", 1),
     brr_layout_vertical_gaps: take("brr_layout_vertical_gaps", 1),
+    brr_layout_obstacles_index: take("brr_layout_obstacles_index", 2),
+    brr_layout_obstacles_select: take("brr_layout_obstacles_select", 5),
     brr_layout_routes_new: take("brr_layout_routes_new", 3),
     brr_layout_routes_drop: take("brr_layout_routes_drop", 1),
     brr_layout_routes_find: take("brr_layout_routes_find", 3),
