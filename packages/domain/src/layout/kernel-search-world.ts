@@ -870,6 +870,10 @@ export class KernelSearchWorld {
   private readonly bodyKeys = new WeakMap<WorldBody, number>();
   private readonly volumeKeys = new WeakMap<StagedBody, number>();
   private readonly restKeys = new WeakMap<StagedBody, number>();
+  private readonly releasedModels: FinalizationRegistry<number>;
+  private readonly releasedBodies: FinalizationRegistry<number>;
+  private readonly releasedVolumes: FinalizationRegistry<number>;
+  private readonly releasedRests: FinalizationRegistry<number>;
   private readonly owned = new WeakMap<StagedBody, OwnedBody>();
   private nextKey = 1;
   private readonly placed = new Map<number, Placed>();
@@ -900,6 +904,7 @@ export class KernelSearchWorld {
   private flying = false;
   private flightRevision = 0;
   private flightOut: PlacementChoice | null = null;
+  private flightBody: WorldBody | null = null;
   private edits = 0;
   private sequence = 0;
   private withheld: ReadonlySet<number> = NO_PLACEMENTS;
@@ -978,6 +983,16 @@ export class KernelSearchWorld {
     this.solverHandle = kernel.solverNew(SOLVER_FAMILIES);
     this.bodies = kernel.volumesNew();
     this.rests = kernel.restNew();
+    this.releasedModels = kernel.finalizer<number>((key) =>
+      kernel.solverUnload(this.solverHandle, key),
+    );
+    this.releasedBodies = kernel.finalizer<number>((key) =>
+      kernel.volumesBodyUnload(this.bodies, key),
+    );
+    this.releasedVolumes = kernel.finalizer<number>((key) =>
+      kernel.volumesUnload(this.bodies, key),
+    );
+    this.releasedRests = kernel.finalizer<number>((key) => kernel.restUnload(this.rests, key));
     this.editChecks = new KernelEditChecks(kernel, this.solverHandle, this.rests, this.bodies);
     this.solverView = {
       engine: {
@@ -1048,6 +1063,7 @@ export class KernelSearchWorld {
     this.kernel.mirror(this.shapes);
     this.kernel.solverLoad(this.solverHandle, key, columnsOf(model));
     this.models.set(model, key);
+    this.releasedModels.register(model, key);
     return key;
   }
 
@@ -1057,6 +1073,7 @@ export class KernelSearchWorld {
     const key = this.nextKey++;
     this.kernel.volumesLoad(this.bodies, key, loadable(staged.volumes), staged.volumeShape);
     this.volumeKeys.set(staged, key);
+    this.releasedVolumes.register(staged, key);
     const owned = this.owned.get(staged);
     if (owned) {
       owned.volumes = NO_WORDS;
@@ -1081,6 +1098,7 @@ export class KernelSearchWorld {
       body,
     );
     this.bodyKeys.set(body, key);
+    this.releasedBodies.register(body, key);
     const owned = this.owned.get(body.staged);
     if (owned) owned.body = NO_WORDS;
     return key;
@@ -1098,6 +1116,7 @@ export class KernelSearchWorld {
       staged.restBlocks,
     );
     this.restKeys.set(staged, key);
+    this.releasedRests.register(staged, key);
     const owned = this.owned.get(staged);
     if (owned) owned.rest = NO_WORDS;
     return key;
@@ -1476,6 +1495,7 @@ export class KernelSearchWorld {
   cancel(): void {
     this.flying = false;
     this.flightOut = null;
+    this.flightBody = null;
     this.ticket++;
   }
 
@@ -1496,6 +1516,7 @@ export class KernelSearchWorld {
     this.flying = true;
     this.flightRevision = this.edits;
     this.flightOut = out;
+    this.flightBody = body;
     return this.ticket;
   }
 

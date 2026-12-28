@@ -132,15 +132,10 @@ async function freshSearchOf(container: Container): Promise<KernelSearchWorld> {
   fresh.holes.open(sessionPinTables(session));
   const rebuilt = new Map<WorldBody, WorldBody>();
   const link = container.get(LAYOUT_LINK);
-  for (const entry of link["journal"]) {
-    if (entry.kind !== "facts") continue;
-    const request = link["restaged"].get(entry)?.() ?? entry;
-    if (request.kind !== "facts") continue;
-    for (const { body, staged, stagedModel } of request.facts.bodies) {
-      const held = session["body"](body);
-      const again = fresh.body(session["shapedBody"](staged), session["shapedModel"](stagedModel));
-      rebuilt.set(held, { ...again, model: held.model });
-    }
+  for (const { body, staged, stagedModel } of link["liveDefinitions"]().bodies) {
+    const held = session["body"](body);
+    const again = fresh.body(session["shapedBody"](staged), session["shapedModel"](stagedModel));
+    rebuilt.set(held, { ...again, model: held.model });
   }
   const records = kept["records"];
   records.forEach((placed, id) => {
