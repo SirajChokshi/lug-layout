@@ -313,6 +313,13 @@ export function MemberPreviewDialog({
             </div>
           </section>
 
+          {review.leftBehind !== null && (
+            <section className="member-preview-section" aria-label="Stays behind">
+              <h3>Stays behind</h3>
+              <p className="member-preview-meta">{review.leftBehind}</p>
+            </section>
+          )}
+
           <section className="member-preview-section" aria-label="Builders">
             <h3>Builders</h3>
             {check.builders.length === 0 ? (
@@ -368,13 +375,6 @@ export function MemberPreviewDialog({
               onChange={change}
             />
           ))}
-
-          {review.leftBehind !== null && (
-            <section className="member-preview-section" aria-label="Stays behind">
-              <h3>Stays behind</h3>
-              <p className="member-preview-meta">{review.leftBehind}</p>
-            </section>
-          )}
         </div>
         <footer className="member-preview-footer">
           {error !== null && (
