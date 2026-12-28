@@ -109,6 +109,7 @@ import {
   type KernelWorldNetwork,
   VEHICLE_POSE_FLOATS,
   ConsistHandle,
+  FOOTPRINT_SEGMENT_FLOATS,
   LayerTable,
   worldPlacements,
   LAYOUT_IMPORTS,
@@ -423,6 +424,7 @@ import {
   type IWorldSession,
   type ModelFileInput,
   type ModelImportNotice,
+  type StoredContents,
 } from "./world-session.ts";
 import {
   TRACK_BLUEPRINT_PREFIX,
@@ -21112,33 +21114,33 @@ function nextMicrotask(): Promise<void> {
   return new Promise<void>((resolve) => queueMicrotask(resolve));
 }
 
+function storedNow(editor: Editor): StoredContents {
+  const contents = editor.contents();
+  return {
+    shards: worldShards(
+      [...worldPlacements(contents.world, contents.refs), ...contents.unresolved],
+      contents.track,
+    ),
+    consists: contents.consists,
+    models: [],
+    sheets: [],
+    notes: [],
+    stations: [],
+    stationRoutes: [],
+    stationNextId: 0,
+    newerStations: null,
+    document: DEFAULT_WORLD_DOCUMENT,
+    plans: NO_PLANS,
+    groups: contents.groups,
+  };
+}
+
 it("marks a train changed while comparing versions when a wagon is uncoupled from it, and unchanged again once the wagon is coupled back", async () => {
   const { editor, backend } = await coupledTrainEditor();
   if (!(editor instanceof Editor)) throw new Error("the editor is not an Editor");
-  const contents = editor.contents();
   const coupled = trainLabels(editor);
   expect(coupled).toHaveLength(1);
-  await editor.compareWith({
-    version: 1,
-    name: "Coupled",
-    stored: {
-      shards: worldShards(
-        [...worldPlacements(contents.world, contents.refs), ...contents.unresolved],
-        contents.track,
-      ),
-      consists: contents.consists,
-      models: [],
-      sheets: [],
-      notes: [],
-      stations: [],
-      stationRoutes: [],
-      stationNextId: 0,
-      newerStations: null,
-      document: DEFAULT_WORLD_DOCUMENT,
-      plans: NO_PLANS,
-      groups: contents.groups,
-    },
-  });
+  await editor.compareWith({ version: 1, name: "Coupled", stored: storedNow(editor) });
   const changes = () => {
     const shown = editor.comparison;
     return shown && [shown.added, shown.removed, shown.moved];
@@ -21157,6 +21159,54 @@ it("marks a train changed while comparing versions when a wagon is uncoupled fro
   expect(trainLabels(editor)).toEqual(coupled);
   expect(changes()).toEqual([0, 0, 0]);
 }, 60_000);
+
+it.each([
+  { facing: "one way", turned: false },
+  { facing: "the other way", turned: true },
+])(
+  "marks a removed train of a builder's own wagons facing $facing where it stood in the compared version, also once the track under it is gone",
+  async ({ turned }) => {
+    const { editor, backend, wagons } = await startTrainEditor([], null);
+    if (!(editor instanceof Editor)) throw new Error("the editor is not an Editor");
+    const guides = vi.spyOn(backend, "setVersionGuides");
+    editor.chooseItem(TRACK_ITEM_ID);
+    strokeTrack(editor, backend, [
+      [-LONG_STRAIGHT_HALF_LDU, 0],
+      [0, 0],
+      [LONG_STRAIGHT_HALF_LDU, 0],
+    ]);
+    await chosen(editor, wagons);
+    if (turned) editor.rotate(0, 1);
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    editor.chooseItem(null);
+    expect(trainLabels(editor)).toHaveLength(1);
+    const stored = storedNow(editor);
+    const marked = async (version: StoredContents): Promise<ReadonlyArray<string>> => {
+      await editor.compareWith({ version: 1, name: "With a train", stored: version });
+      await nextMicrotask();
+      const [segments = new Float64Array(), count = 0] = guides.mock.lastCall ?? [];
+      return Array.from({ length: count }, (_, k) =>
+        segments
+          .slice(k * FOOTPRINT_SEGMENT_FLOATS + 1, (k + 1) * FOOTPRINT_SEGMENT_FLOATS)
+          .join(" "),
+      );
+    };
+
+    const standing = await marked({ ...stored, consists: [] });
+    editor.undo(0);
+    const onItsTrack = await marked(stored);
+    editor.undo(0);
+    const withoutTrack = await marked(stored);
+
+    expect(editor.dump().laidTrack).toEqual([]);
+    expect(standing.length).toBeGreaterThan(0);
+    expect(onItsTrack).toEqual(standing);
+    expect(standing.filter((side) => !withoutTrack.includes(side))).toEqual([]);
+  },
+  60_000,
+);
 
 it("uncouples a train with a builder's own models in it where it stands, so both parts share a track piece; takes a vehicle out of the middle; couples on contact when one part is dragged into the other; and Play runs both parts and stops one at the other's couplers", async () => {
   const sim = new InThreadSim();
