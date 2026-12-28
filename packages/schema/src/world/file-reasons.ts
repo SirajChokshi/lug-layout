@@ -7,6 +7,8 @@ export const WORLD_FILE_REASON = {
   notSaved: "lug:not-a-saved-file",
   damaged: "lug:file-damaged",
   newer: "lug:file-newer",
+  plan: "lug:plan-file",
+  world: "lug:world-file",
 } as const;
 
 export type WorldFileReasonCode = (typeof WORLD_FILE_REASON)[keyof typeof WORLD_FILE_REASON];

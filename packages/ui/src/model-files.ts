@@ -69,6 +69,14 @@ export function openBlueBrickFile(editor: IEditor, file: File): Promise<boolean>
   return openChosenFile(editor, file, (map) => editor.openBlueBrickFile(map));
 }
 
+export function openDroppedMap(editor: IEditor, files: ReadonlyArray<File>): boolean {
+  const map = blueBrickFile(files);
+  if (map === null) return false;
+  const beside = files.filter((file) => file !== map).map((file) => file.name);
+  void openChosenFile(editor, map, (chosen) => editor.openBlueBrickFile(chosen, beside));
+  return true;
+}
+
 const NO_FOLDER_PICKING =
   "This browser can't open a folder; drop the folder on the canvas, or choose the model files with Import a model file…";
 

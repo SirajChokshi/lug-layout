@@ -10,13 +10,12 @@ import type {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { carriesPaletteItem } from "./palette-drag.ts";
 import {
-  blueBrickFile,
   carriesFiles,
   droppedFiles,
   droppedFolder,
   importModelFiles,
-  openBlueBrickFile,
   openDroppedFolder,
+  openDroppedMap,
 } from "./model-files.ts";
 import { coveredByPanel } from "./safe-area.ts";
 import { LAYOUT_ID } from "./skip-links.tsx";
@@ -48,6 +47,10 @@ interface CanvasPointer {
   altKey: boolean;
   timeStampMs: number;
   readonly view: ScreenRect;
+}
+
+function overFileChooser({ target }: DragEvent): boolean {
+  return target instanceof HTMLInputElement && target.type === "file" && !target.disabled;
 }
 
 function readView(canvas: HTMLCanvasElement, view: ViewRect): void {
@@ -132,6 +135,7 @@ interface EditorCanvasProps {
   readonly showcase: IShowcase;
   readonly paletteDrag: IPaletteDrag;
   readonly options: EditorOptions;
+  readonly onFilesDropped: () => void;
   readonly children?: ReactNode;
 }
 
@@ -142,6 +146,7 @@ export function EditorCanvas({
   showcase,
   paletteDrag,
   options,
+  onFilesDropped,
   children,
 }: EditorCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -263,6 +268,10 @@ export function EditorCanvas({
     const onLeave = (event: PointerEvent): void => input.pointerLeave(event.pointerType === TOUCH);
     const onFileDragOver = (event: DragEvent): void => {
       if (!carriesFiles(event)) return;
+      if (overFileChooser(event)) {
+        setFileDrag(false);
+        return;
+      }
       event.preventDefault();
       if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
       setFileDrag(true);
@@ -272,9 +281,11 @@ export function EditorCanvas({
     };
     const onFileDrop = (event: DragEvent): void => {
       if (!carriesFiles(event) || event.dataTransfer === null) return;
-      event.preventDefault();
       setFileDrag(false);
+      if (overFileChooser(event)) return;
+      event.preventDefault();
       showcase.setOn(false);
+      onFilesDropped();
       const folder = droppedFolder(event);
       if (folder !== null) {
         if (editor.snapshot().readOnly) {
@@ -282,17 +293,14 @@ export function EditorCanvas({
           return;
         }
         void openDroppedFolder(club, folder);
-        if (folder.loose.length > 0) void importModelFiles(editor, folder.loose, false);
+        if (folder.loose.length > 0 && !openDroppedMap(editor, folder.loose)) {
+          void importModelFiles(editor, folder.loose, false);
+        }
         return;
       }
       const dropped = droppedFiles(event.dataTransfer);
-      const map = blueBrickFile(
-        dropped.filter(({ chosen }) => chosen.folder !== true).map(({ file }) => file),
-      );
-      if (map) {
-        void openBlueBrickFile(editor, map);
-        return;
-      }
+      const files = dropped.flatMap(({ file, chosen }) => (chosen.folder === true ? [] : [file]));
+      if (openDroppedMap(editor, files)) return;
       const onTable = event.target === canvas;
       readView(canvas, view);
       const x = ndcX(view, event.clientX);
@@ -365,7 +373,7 @@ export function EditorCanvas({
       canvas.removeEventListener("dragleave", onDragLeave);
       canvas.removeEventListener("drop", onDrop);
     };
-  }, [editor, club, input, showcase, paletteDrag]);
+  }, [editor, club, input, showcase, paletteDrag, onFilesDropped]);
 
   return (
     <main aria-label="Layout">
