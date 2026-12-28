@@ -1466,6 +1466,13 @@ describe("unsaved edits after a failed save", () => {
   });
 });
 
+async function secondsPass(seconds: number): Promise<void> {
+  for (let second = 0; second < seconds; second += 1) {
+    await vi.advanceTimersByTimeAsync(1_000);
+    for (let turn = 0; turn < 10; turn += 1) await new Promise((next) => setImmediate(next));
+  }
+}
+
 describe("a save that failed", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -1517,6 +1524,173 @@ describe("a save that failed", () => {
       stored: repository.storedPlacements(),
       unsavedEdits: session.view().unsavedEdits,
     }).toEqual({ afterWaiting: "failed", save: "saved", stored: 1, unsavedEdits: false });
+  });
+
+  it("is tried again by itself when it was the print sheets', with nothing else changed, without reporting the same failure again", async () => {
+    const { session, repository, container, renameSheets, storedSheets } = await sheetedWorld();
+    const outcomes = container.get(OUTCOMES);
+    const putSheetSets = repository.putSheetSets.bind(repository);
+    let failing = true;
+    const writes = vi.spyOn(repository, "putSheetSets").mockImplementation(async (...args) => {
+      if (failing) throw new DOMException("The disk is not ready.", "UnknownError");
+      return putSheetSets(...args);
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+
+    renameSheets("Yard sheet");
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    const reported = outcomes.latest()?.serial;
+    const asked = writes.mock.calls.length;
+    await secondsPass(60);
+    const stillFailing = {
+      triedAgain: writes.mock.calls.length > asked,
+      reportedAgain: outcomes.latest()?.serial !== reported,
+      save: session.view().world?.save,
+    };
+    failing = false;
+    await secondsPass(300);
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+    expect({
+      stillFailing,
+      save: session.view().world?.save,
+      fileError: session.view().fileError,
+      stored: (await storedSheets()).includes("Yard sheet"),
+    }).toEqual({
+      stillFailing: { triedAgain: true, reportedAgain: false, save: "failed" },
+      save: "saved",
+      fileError: null,
+      stored: true,
+    });
+  });
+
+  it("stores print sheets a full disk refused soon after a later edit is saved", async () => {
+    const { session, edited, renameSheets, storedSheets } = await sheetedWorld();
+    const makeRoom = refuseSheetSetWrites(Number.POSITIVE_INFINITY);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    renameSheets("Yard sheet");
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    makeRoom();
+
+    session.placementsEdited(edited.place(0));
+    await secondsPass(10);
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+    expect({
+      save: session.view().world?.save,
+      stored: (await storedSheets()).includes("Yard sheet"),
+    }).toEqual({ save: "saved", stored: true });
+  });
+
+  it.each([
+    { world: "QuotaExceededError", sheets: "UnknownError", triedAgain: false },
+    { world: "UnknownError", sheets: "QuotaExceededError", triedAgain: true },
+  ])(
+    "follows the world's own $world when print sheets fail with $sheets too",
+    async ({ world, sheets, triedAgain }) => {
+      const { session, edited, repository, renameSheets } = await sheetedWorld();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      vi.spyOn(repository, "putSheetSets").mockRejectedValue(new DOMException("Refused.", sheets));
+      const saves = vi
+        .spyOn(repository, "save")
+        .mockRejectedValue(new DOMException("Refused.", world));
+      session.placementsEdited(edited.place(0));
+      await vi.waitFor(() => expect(session.view().fileError).toMatch(/^saving failed/u));
+      renameSheets("Yard sheet");
+      await vi.waitFor(() => expect(session.view().fileError).toMatch(/print sheets/u));
+      await session.saveAgainIfFailed();
+      const asked = saves.mock.calls.length;
+
+      await secondsPass(60);
+
+      expect(saves.mock.calls.length > asked).toBe(triedAgain);
+    },
+  );
+
+  it("doesn't report a failing check of the stored copy again when the save fails otherwise", async () => {
+    const { session, edited, repository, container } = await sessionOnIndexedDb({
+      storage: watchingNothing,
+    });
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const outcomes = container.get(OUTCOMES);
+    const checks = vi
+      .spyOn(repository, "checkStored")
+      .mockRejectedValue(new DOMException("The database couldn't be opened.", "UnknownError"));
+    vi.spyOn(repository, "save").mockRejectedValue(
+      new DOMException("The disk is not ready.", "UnknownError"),
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    await session.keepStoredWorld();
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() => expect(session.view().fileError).toMatch(/^saving failed/u));
+    const reported = outcomes.latest()?.serial;
+    const asked = checks.mock.calls.length;
+
+    await secondsPass(60);
+
+    expect({
+      checkedAgain: checks.mock.calls.length > asked + 1,
+      reportedAgain: outcomes.latest()?.serial !== reported,
+    }).toEqual({ checkedAgain: true, reportedAgain: false });
+  });
+
+  it("clears by itself when it was a check of the stored copy that failed once", async () => {
+    const { session, edited, repository } = await sessionOnIndexedDb({ storage: watchingNothing });
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    vi.spyOn(repository, "checkStored").mockRejectedValueOnce(
+      new DOMException("The database couldn't be opened.", "UnknownError"),
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+
+    await session.keepStoredWorld();
+    const unconfirmed = session.view().world?.save;
+    await secondsPass(10);
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+    const { world, fileError } = session.view();
+    expect({ unconfirmed, save: world?.save, fileError }).toEqual({
+      unconfirmed: "failed",
+      save: "saved",
+      fileError: null,
+    });
+  });
+
+  it("says to export and reload while the browser has lost its link to storage, still exports, and saves by itself if the link comes back", async () => {
+    const origin = new LinkLosingIndexedDb();
+    const { session, edited, repository } = await sessionOnIndexedDb({
+      origin,
+      storage: watchingNothing,
+    });
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const id = session.view().world?.id ?? "";
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    origin.lost = true;
+
+    await session.keepStoredWorld();
+    const checked = session.view().fileError;
+    session.placementsEdited(edited.place(1));
+    await secondsPass(60);
+    await vi.waitFor(() => expect(session.view().fileError).toMatch(/^saving failed/u));
+    const edit = session.view().fileError;
+    const exported = await repository.readArchive((await session.exportWorld()).bytes);
+    origin.lost = false;
+    await secondsPass(600);
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+    const advice =
+      "this browser lost its connection to the site's storage. If this message stays, export the world (File menu, .brr.zip), then reload the page.";
+    expect({ checked, edit }).toEqual({
+      checked: `World 1 isn't being saved: ${advice}`,
+      edit: `saving failed: ${advice}`,
+    });
+    expect(exported.ok && exported.value.shards.flatMap((shard) => shard.placements)).toHaveLength(
+      2,
+    );
+    expect(session.view()).toMatchObject({ fileError: null, world: { save: "saved" } });
+    expect(await placementsStoredIn(repository, id)).toBe(2);
   });
 
   it("isn't tried again, by itself or when the page is hidden or shown, once another tab deleted the world, which stays deleted", async () => {
@@ -4531,6 +4705,21 @@ async function sessionOnIndexedDb({
   container.get(TABLE_GROUND).lay({ depthBelowTopLdu: 8 });
   const underlay = container.get(UNDERLAY_SERVICE);
   return { session, repository, layers, edited, container, underlay, backend: stubOf(container) };
+}
+
+class LinkLosingIndexedDb extends IDBFactory {
+  lost = false;
+
+  override open(name: string, version?: number): IDBOpenDBRequest {
+    if (!this.lost) return super.open(name, version);
+    const error = new DOMException(
+      "Connection to Indexed Database server lost. Refresh the page to try again.",
+      "UnknownError",
+    );
+    const request = Object.assign(new EventTarget(), { error });
+    queueMicrotask(() => request.dispatchEvent(new Event("error")));
+    return request as unknown as IDBOpenDBRequest;
+  }
 }
 
 class CountingIndexedDb extends IDBFactory {
