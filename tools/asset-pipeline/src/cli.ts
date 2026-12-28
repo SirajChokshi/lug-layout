@@ -144,6 +144,7 @@ import {
 import {
   auditClosure,
   bundleClosure,
+  directoryFiles,
   geometryClosure,
   pinnedDirectory,
   RestoredFiles,
@@ -278,6 +279,7 @@ const auditRoot = join(repoRoot, ".cache", "ldraw-audit");
 const connectivityRoot = join(repoRoot, ".cache", "ldcad-shadow");
 const bundleConnectivityRoot = join(repoRoot, ".cache", "ldcad-shadow-bundle");
 const shadowLibraryRoot = join(repoRoot, ".cache", "ldcad-shadow-library");
+const shadowPatchesRoot = join(repoRoot, BUNDLE_DATA_DIRECTORIES.shadowPatches);
 const omrRoot = join(repoRoot, ".cache", "omr");
 const omrLibraryRoot = join(repoRoot, ".cache", "omr-library");
 const catalogRoot = join(repoRoot, ".cache", "catalog");
@@ -454,6 +456,7 @@ async function fetchCommand(): Promise<void> {
     roots.bundle,
     ldrawRoot,
     bundleConnectivityRoot,
+    directoryFiles(shadowPatchesRoot),
   );
   const audit = await fetchAuditInputs(palette, auditRoot, connectivityRoot, roots.vocabularySnaps);
   const lock: InputLock = { ...closure, connectivity, audit, catalog };
@@ -501,7 +504,7 @@ async function offlineDrift(palette: Palette, lock: InputLock, e2e: E2eImports):
   return lockDrift(
     lock,
     palette,
-    await bundleClosure(roots.bundle, library, shadow),
+    await bundleClosure(roots.bundle, library, shadow, directoryFiles(shadowPatchesRoot)),
     await auditClosure(auditSeeds(palette), roots.vocabularySnaps, library, shadow),
   );
 }
@@ -908,7 +911,7 @@ async function deriveTablePlane(catalog: TrackCatalogReport): Promise<DerivedTab
     "--shadow",
     bundleConnectivityRoot,
     "--patches",
-    join(repoRoot, BUNDLE_DATA_DIRECTORIES.shadowPatches),
+    shadowPatchesRoot,
     "--omr",
     omrRoot,
     "--omr-errata",
@@ -1570,7 +1573,7 @@ async function buildLod(
     "--shadow",
     bundleConnectivityRoot,
     "--patches",
-    join(repoRoot, BUNDLE_DATA_DIRECTORIES.shadowPatches),
+    shadowPatchesRoot,
     "--out",
     out,
     "--lod",

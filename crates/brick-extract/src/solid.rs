@@ -2968,8 +2968,14 @@ impl Solid {
         }
     }
 
-    pub fn stands_on(&self, probe: &Probe, at: f64, radius: f64, toward: f64) -> bool {
-        let reach = radius + IDENTIFY_LDU;
+    pub fn stands_on(
+        &self,
+        probe: &Probe,
+        at: f64,
+        (inner, outer): (f64, f64),
+        toward: f64,
+    ) -> bool {
+        let reach = outer + IDENTIFY_LDU;
         self.around(probe, reach, (at - IDENTIFY_LDU, at + IDENTIFY_LDU), reach)
             .into_iter()
             .any(|index| {
@@ -2983,8 +2989,8 @@ impl Solid {
                     .is_none_or(|front| front[probe.axis] * probe.inward * toward > 0.0);
                 let polygon = self.polygon(probe, facet);
                 facing
-                    && farthest_radius(&polygon) > radius + IDENTIFY_LDU
-                    && nearest_radius(&polygon) <= radius + IDENTIFY_LDU
+                    && farthest_radius(&polygon) > inner + IDENTIFY_LDU
+                    && nearest_radius(&polygon) <= reach
             })
     }
 

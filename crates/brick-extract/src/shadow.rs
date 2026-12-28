@@ -9,6 +9,7 @@ use brick_math::affine::{Affine, Vec3};
 
 use super::geometry_copy::{canonical_of, faces_path, GeometryCopy, Outline};
 use super::meta::{parse_metas, Meta, ParsedMeta};
+use super::stretched::{stretch, Stretched};
 use super::{
     finished, malformed_shape, placeable_cells, placed, slots, Extraction, Issue, Slot, Traced,
 };
@@ -145,8 +146,10 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
             }));
         }
         let mut connectors: Vec<Connector> = Vec::with_capacity(placeable.len());
+        let mut stretched: Vec<Stretched> = Vec::new();
         let mut at_slot: HashMap<Slot, Vec<usize>> = HashMap::new();
         for traced in &placeable {
+            let scale = stretch(&traced.connector);
             let connector = Connector {
                 pieces: vec![pieces.piece(&traced.trail)],
                 ..finished(&traced.connector, &mut issues)
@@ -165,8 +168,15 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
             {
                 connectors[kept].pieces =
                     joined_pieces(&connectors[kept].pieces, &connector.pieces);
+                if scale.is_none() {
+                    stretched.retain(|male| male.connector != kept);
+                }
                 continue;
             }
+            stretched.extend(scale.map(|scale| Stretched {
+                connector: connectors.len(),
+                scale,
+            }));
             same.push(connectors.len());
             connectors.push(connector);
         }
@@ -190,6 +200,7 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
             curated: gathered.curated,
             issues,
             withheld: Vec::new(),
+            stretched,
         }
     }
 

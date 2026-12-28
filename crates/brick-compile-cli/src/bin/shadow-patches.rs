@@ -3,28 +3,31 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use brick_compile::moves::moved_target;
 use brick_compile_cli::{
     library_parts, patch_path, read_section_vocabulary, verified_patch_paths, DirectoryLibrary,
     LazyLibrary,
 };
 use brick_connect::{
-    mating_faces, same_connector, Bounding, Caps, Connector, Gender, GenericMatch, SectionShape,
-    Shape, Source, Status,
+    mating_faces, same_connector, Bounding, Caps, Connector, Gender, GenericMatch, MatingFace,
+    SectionShape, Shape, Source, Status, NO_PIECE,
 };
 use brick_extract::bands::{end_faces, outward_round_bands, EndFace};
 use brick_extract::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
 use brick_extract::ends::{cylinder_ends, read_end, Reading};
 use brick_extract::grouped_balls::grouped_sphere;
+use brick_extract::seats::{seat_boxes, seat_surface};
 use brick_extract::spheres::{shell_at, shells, Shell};
 use brick_extract::technic::is_circular_primitive;
 use brick_extract::{
-    faces_path, parse_metas, ConnectorExtractor, DrawnReceptor, GeometryCopy, IncludeRefusal,
-    InferredFeatures, Meta, Openness, PrimitiveConnectors, PrimitiveTable, SectionVocabulary,
-    ShadowPatches, ShadowSnaps,
+    faces_path, parse_metas, published_faces, ConnectorExtractor, DrawnReceptor, Extraction,
+    GeometryCopy, IncludeRefusal, InferredFeatures, Meta, Openness, PrimitiveConnectors,
+    PrimitiveTable, PublishedFace, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
 use brick_ldraw::flatten::{Flattener, Triangle};
 use brick_ldraw::ldraw::{parse, Line};
 use brick_ldraw::library::{resolve_reference, Library, Lod};
+use brick_ldraw::pieces::PieceNumbering;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, sixteenth, IDENTIFY_LDU};
 use brick_math::units::SIXTEENTHS_PER_LDU;
@@ -42,6 +45,8 @@ const MEASURED_SPHERES: &str = "measuredSpheres";
 const OPEN_SLOTS: &str = "openSlots";
 const CORNER_POCKETS: &str = "cornerPockets";
 const AXLE_BANDS: &str = "axleBands";
+const SAME_SEATS: &str = "sameSeats";
+const PRINT_MARK: char = 'p';
 const REFUSALS: &str = "refusals";
 const PART_FOLDER: &str = "parts";
 const PART_EXTENSION: &str = ".dat";
@@ -50,6 +55,7 @@ const FEMALE_GENDER_KEY: &str = "[gender=F]";
 const CAPS_KEY: &str = "[caps=";
 const GROUP_KEY: &str = " [group=";
 const SNAP_PREFIX: &str = "0 !LDCAD SNAP_";
+const CLEAR_PREFIX: &str = "0 !LDCAD SNAP_CLEAR";
 const SECS_KEY: &str = "[secs=";
 const POS_KEY: &str = "[pos=";
 const AXIS_NAMES: [&str; 3] = ["x", "y", "z"];
@@ -70,6 +76,7 @@ enum Feature {
     CornerPockets,
     AxleBands,
     MeasuredSpheres,
+    SameSeats { from: String },
 }
 
 struct DeclaredSphere {
@@ -222,6 +229,9 @@ fn entries(manifest: &Value) -> Result<Vec<Entry>, String> {
                 OPEN_SLOTS => Feature::OpenSlots,
                 CORNER_POCKETS => Feature::CornerPockets,
                 AXLE_BANDS => Feature::AxleBands,
+                SAME_SEATS => Feature::SameSeats {
+                    from: text(entry, "from")?,
+                },
                 other => return Err(format!("unknown feature {other}")),
             };
             Ok(Entry {
@@ -686,6 +696,20 @@ fn extracted(library: &LazyLibrary, path: &str, lines: &[String]) -> Vec<Connect
     ShadowSnaps::new(library, &file).snaps(path).connectors
 }
 
+fn y_up_triangles(library: &LazyLibrary, path: &str) -> Result<Vec<Triangle>, String> {
+    let flat = Flattener::new(library, Lod::Standard, &[])
+        .flatten(path)
+        .map_err(|e| format!("{path}: {e:?}"))?;
+    Ok(flat
+        .triangles
+        .iter()
+        .map(|t| Triangle {
+            points: t.points.map(|p| Affine::LDRAW_TO_Y_UP.apply(p)),
+            ..*t
+        })
+        .collect())
+}
+
 fn measure_caps(
     library: &LazyLibrary,
     entry: &Entry,
@@ -711,17 +735,7 @@ fn measure_caps(
     let [ends] = cylinder_ends(&connector)
         .try_into()
         .map_err(|_| format!("{path}: snap {snap} isn't a single cylinder"))?;
-    let flat = Flattener::new(library, Lod::Standard, &[])
-        .flatten(&path)
-        .map_err(|e| format!("{path}: {e:?}"))?;
-    let triangles: Vec<Triangle> = flat
-        .triangles
-        .iter()
-        .map(|t| Triangle {
-            points: t.points.map(|p| Affine::LDRAW_TO_Y_UP.apply(p)),
-            ..*t
-        })
-        .collect();
+    let triangles = y_up_triangles(library, &path)?;
     let readings = ends.map(|end| read_end(&triangles, &end));
     let blocked = |r: Reading| -> Result<bool, String> {
         match r {
@@ -1701,6 +1715,127 @@ fn measure_drawn_receptors(
     })
 }
 
+fn same_seats_text(
+    library: &LazyLibrary,
+    shadow: Option<&LazyLibrary>,
+    entry: &Entry,
+    from: &str,
+    source: &Value,
+) -> Result<String, String> {
+    let mut lines = header(
+        &title(library, &patch_path(&entry.part))?,
+        &entry.added,
+        source,
+    );
+    let path = patch_path(from);
+    let reference = path.strip_prefix("parts/").unwrap_or(&path);
+    let curated = shadow.and_then(|files| files.source(&path)).unwrap_or("");
+    let clears = curated.lines().map(str::trim);
+    lines.extend(
+        clears
+            .filter(|line| line.starts_with(CLEAR_PREFIX))
+            .map(str::to_string),
+    );
+    lines.push(format!("0 !LDCAD SNAP_INCL [ref={reference}]"));
+    Ok(lines.join("\n") + "\n")
+}
+
+fn at_the_same_place(face: &MatingFace, seat: &MatingFace) -> bool {
+    face.gender == seat.gender
+        && (0..3).all(|k| {
+            identifies(face.origin[k] - seat.origin[k]) && identifies(face.axis[k] - seat.axis[k])
+        })
+}
+
+fn has_every_seat(held: &[Connector], seats: &[Connector]) -> bool {
+    let [held, seats] = [held, seats].map(|connectors| {
+        connectors
+            .iter()
+            .filter_map(|connector| mating_faces(connector).ok())
+            .flatten()
+            .collect::<Vec<MatingFace>>()
+    });
+    seats.iter().all(|seat| {
+        held.iter().any(|face| {
+            face.sections == seat.sections
+                && face.caps == seat.caps
+                && face.slide == seat.slide
+                && face.group == seat.group
+                && at_the_same_place(face, seat)
+        })
+    })
+}
+
+fn measure_same_seats(
+    library: &LazyLibrary,
+    path: &str,
+    from: &str,
+    own: &[Connector],
+    seats: &[Connector],
+) -> Result<Value, String> {
+    if has_every_seat(own, seats) {
+        return Err(format!("{path}: already has every seat of {from}"));
+    }
+    let belong_to_pieces = seats.iter().any(|seat| seat.piece() != NO_PIECE);
+    if belong_to_pieces && !PieceNumbering::new(library).map(path).is_empty() {
+        return Err(format!(
+            "{path}: including {from}'s seats would drop their piece numbers"
+        ));
+    }
+    let drawn = |part: &str| -> Result<Vec<[Vec3; 3]>, String> {
+        let triangles = y_up_triangles(library, part)?;
+        Ok(triangles.iter().map(|t| t.points).collect())
+    };
+    let (there, here) = (drawn(from)?, drawn(path)?);
+    let mut count = 0;
+    for connector in seats {
+        let boxes = seat_boxes(connector).ok_or(format!(
+            "{from}: a seat states no size, or its frame is skewed"
+        ))?;
+        for seat in boxes {
+            let surface = seat_surface(&seat, &there, &here);
+            if !surface.is_same() {
+                return Err(format!(
+                    "{path} doesn't draw {from}'s seat at {:?} the same: {:.4} of {:.4} square LDU differ",
+                    seat.at, surface.apart, surface.drawn,
+                ));
+            }
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return Err(format!("{from} declares no seat"));
+    }
+    Ok(json!({
+        "title": title(library, path)?,
+        "seats": count,
+    }))
+}
+
+fn is_declared(source: Source) -> bool {
+    matches!(source, Source::Shadow | Source::Patch)
+}
+
+fn lacks_a_declared_seat(print: &Extraction, plain: &Extraction) -> bool {
+    let held = published_faces(print);
+    published_faces(plain)
+        .iter()
+        .map(|published| &published.face)
+        .filter(|seat| is_declared(seat.source))
+        .any(|seat| {
+            !held
+                .iter()
+                .any(|PublishedFace { face, .. }| at_the_same_place(face, seat))
+        })
+}
+
+fn plain_part<'a>(name: &'a str, parts: &HashSet<&str>) -> Option<&'a str> {
+    let stem = name.strip_suffix(PART_EXTENSION)?;
+    stem.match_indices(PRINT_MARK)
+        .map(|(at, _)| &stem[..at])
+        .find(|plain| parts.contains(format!("{plain}{PART_EXTENSION}").as_str()))
+}
+
 struct ExtractionInputs<'a> {
     table: &'a PrimitiveTable,
     vocabulary: &'a SectionVocabulary,
@@ -1767,20 +1902,42 @@ fn survey_shard(
     (shard, shards): (usize, usize),
 ) -> Result<Vec<(usize, Value)>, String> {
     let [ldraw, shadow, patches] = roots.map(|root| LazyLibrary::new(root.to_path_buf()));
-    let mut extractor = ConnectorExtractor::new(
+    let reader = || {
         ShadowSnaps::new(&ldraw, &shadow).patched(ShadowPatches {
             files: &patches,
             verified,
             copies: &[],
-        }),
+        })
+    };
+    let mut snaps = reader();
+    let mut extractor = ConnectorExtractor::new(
+        reader(),
         PrimitiveConnectors::new(&ldraw, inputs.table.clone()),
         InferredFeatures::new(&ldraw, inputs.vocabulary.clone(), inputs.probe)?
             .with_axle_section(inputs.axle),
     );
+    let names: HashSet<&str> = parts.iter().map(String::as_str).collect();
     let mut found = Vec::new();
     for (index, name) in parts.iter().enumerate().skip(shard).step_by(shards) {
         let path = format!("{PART_FOLDER}/{name}");
+        let plain = plain_part(name, &names).filter(|_| moved_target(&ldraw, name).is_none());
         let extraction = extractor.extract(&path);
+        if let Some(plain) = plain {
+            let from = patch_path(plain);
+            if lacks_a_declared_seat(&extraction, &extractor.extract(&from)) {
+                let [own, seats] = [&path, &from].map(|part| snaps.snaps(part).connectors);
+                if let Ok(measured) = measure_same_seats(&ldraw, &path, &from, &own, &seats) {
+                    found.push((
+                        index,
+                        json!({
+                            "part": name.trim_end_matches(PART_EXTENSION),
+                            "from": plain,
+                            "sameSeats": measured,
+                        }),
+                    ));
+                }
+            }
+        }
         let receptors = extractor.missing_drawn_receptors(&path, &extraction);
         if receptors.is_empty() {
             continue;
@@ -2399,7 +2556,7 @@ fn run() -> Result<bool, String> {
             patches_root.as_path(),
         ];
         let count = survey(roots, &verified, inputs, out)?;
-        println!("shadow-patches: {count} parts have a drawn stud receptor that no tier holds; listed in {out}");
+        println!("shadow-patches: {count} findings listed in {out}: a drawn stud receptor that no tier holds, or a print that lacks a seat of the plain part it is drawn like");
         return Ok(true);
     }
     let mut drawn: Option<Extractor> = match (&inputs, shadow.as_ref()) {
@@ -2411,8 +2568,17 @@ fn run() -> Result<bool, String> {
         )),
         _ => None,
     };
+    let mut seat_checks = Vec::new();
     for (entry, row) in list.iter().zip(&rows) {
         match &entry.feature {
+            Feature::SameSeats { from } => {
+                texts.insert(
+                    patch_path(&entry.part),
+                    same_seats_text(&library, shadow.as_ref(), entry, from, &source)?,
+                );
+                seat_checks.push((measured_rows.len(), entry, patch_path(from)));
+                measured_rows.push((Value::Null, None));
+            }
             Feature::CouplingFaces { id, group } => {
                 let measured = measure(&library, &entry.part, &patched)?;
                 texts.insert(
@@ -2703,6 +2869,31 @@ fn run() -> Result<bool, String> {
                 entry,
                 *snap,
             )?;
+        }
+    }
+    if !seat_checks.is_empty() {
+        let shadow_files = shadow
+            .as_ref()
+            .ok_or(format!("a {SAME_SEATS} entry needs --shadow"))?;
+        let upstream = ShadowFiles::Directory(shadow_files);
+        let generated = ShadowFiles::Generated(&patch_library);
+        let mut unpatched = ShadowSnaps::new(&library, &upstream);
+        let mut patched = ShadowSnaps::new(&library, &upstream).patched(ShadowPatches {
+            files: &generated,
+            verified: &verified,
+            copies: &[],
+        });
+        for (row, entry, from) in seat_checks {
+            let path = patch_path(&entry.part);
+            let seats = patched.snaps(&from).connectors;
+            let own = unpatched.snaps(&path).connectors;
+            measured_rows[row].0 = measure_same_seats(&library, &path, &from, &own, &seats)?;
+            let read_back = patched.snaps(&path).connectors;
+            if !has_every_seat(&read_back, &seats) {
+                return Err(format!(
+                    "{path}: the patch doesn't read back as every seat of {from}"
+                ));
+            }
         }
     }
     if let Some(report) = values.get("--report") {

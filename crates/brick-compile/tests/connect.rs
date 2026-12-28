@@ -644,6 +644,101 @@ fn a_shadow_stud_the_part_does_not_draw_is_withheld_and_reported() {
     }
 }
 
+#[test]
+fn a_stud_stretched_out_of_a_recess_is_rooted_at_the_face_it_stands_on() {
+    let recessed = "0 Recessed Block\n0 BFC CERTIFY CCW\n\
+        1 16 0 0 0 10 0 0 0 24 0 0 0 10 box5.dat\n\
+        0 BFC INVERTNEXT\n1 16 0 0 0 8 0 0 0 8 0 0 0 8 box5.dat\n\
+        4 16 -10 0 10 -8 0 8 8 0 8 10 0 10\n4 16 10 0 -10 8 0 -8 -8 0 -8 -10 0 -10\n\
+        4 16 10 0 10 8 0 8 8 0 -8 10 0 -10\n4 16 -10 0 -10 -8 0 -8 -8 0 8 -10 0 10\n\
+        1 16 0 8 0 1 0 0 0 3 0 0 0 1 stud2a.dat\n";
+    let flat = "0 Flat Block\n0 BFC CERTIFY CCW\n1 16 0 24 0 10 0 0 0 -24 0 0 0 10 box5.dat\n";
+    let standing = format!("{flat}1 16 0 0 0 1 0 0 0 1.125 0 0 0 1 stud2a.dat\n");
+    let tall = format!("{flat}1 16 0 0 0 1 0 0 0 2.25 0 0 0 1 stud2a.dat\n");
+    let slope = "0 Sloped Block\n0 BFC CERTIFY CCW\n\
+        4 16 -10 2 -10 10 6 -10 10 6 10 -10 2 10\n4 16 -10 24 10 10 24 10 10 24 -10 -10 24 -10\n\
+        4 16 -10 24 -10 10 24 -10 10 6 -10 -10 2 -10\n4 16 10 24 10 -10 24 10 -10 2 10 10 6 10\n\
+        4 16 -10 24 10 -10 24 -10 -10 2 -10 -10 2 10\n4 16 10 24 -10 10 24 10 10 6 10 10 6 -10\n";
+    let on_the_slope =
+        |stretch: f64| format!("{slope}1 16 0 4 0 1 0 0 0 {stretch} 0 0 0 1 stud2a.dat\n");
+    let sloped = on_the_slope(2.0);
+    let tall_on_the_slope = on_the_slope(2.25);
+    let off_the_grid = on_the_slope(2.3);
+    let both_on_the_slope = format!("{sloped}1 16 0 4 0 1 0 0 0 1 0 0 0 1 stud2a.dat\n");
+    let tower = format!("{flat}1 16 0 0 0 1 0 0 0 3 0 0 0 1 stud2a.dat\n");
+    let stud = "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4]\n";
+    let tall_stud = "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 9]\n";
+    let tall_stud_on_the_slope =
+        "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 9] [pos=0 4 0]\n";
+    let stud_on_the_tower = "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4] [pos=0 -8 0]\n";
+    let cases = [
+        ("parts/recessed.dat", recessed, "", vec![(0.0, 4.0)]),
+        ("parts/declared.dat", recessed, stud, vec![(0.0, 4.0)]),
+        ("parts/sloped.dat", &sloped, "", vec![(0.0, 4.0)]),
+        (
+            "parts/sloped-tall.dat",
+            &tall_on_the_slope,
+            tall_stud_on_the_slope,
+            vec![(-4.0, 4.0), (-4.0, 9.0)],
+        ),
+        (
+            "parts/sloped-off-the-grid.dat",
+            &off_the_grid,
+            "",
+            vec![(-4.0, 4.0)],
+        ),
+        (
+            "parts/sloped-both.dat",
+            &both_on_the_slope,
+            "",
+            vec![(-4.0, 4.0)],
+        ),
+        (
+            "parts/tower.dat",
+            &tower,
+            stud_on_the_tower,
+            vec![(8.0, 4.0)],
+        ),
+        ("parts/standing.dat", &standing, "", vec![(0.0, 4.0)]),
+        (
+            "parts/tall.dat",
+            &tall,
+            tall_stud,
+            vec![(0.0, 4.0), (0.0, 9.0)],
+        ),
+    ];
+    let library = with_parts(
+        pinned("ldraw"),
+        &cases
+            .each_ref()
+            .map(|(part, text, ..)| (*part, text.to_string())),
+    );
+    let mut declared = cases
+        .each_ref()
+        .map(|(part, _, snaps, _)| (*part, *snaps))
+        .to_vec();
+    declared.push(("p/stud2a.dat", stud));
+    let shadow = memory(&declared);
+    let vocabulary = shadow_vocabulary(&pinned("ldcad-shadow"));
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(&library, &shadow),
+        PrimitiveConnectors::new(&library, tube_table()),
+        InferredFeatures::new(&library, vocabulary, "p/stud.dat")
+            .expect("the pinned stud measures"),
+    );
+    for (part, _, _, expected) in cases {
+        let records = PartRecords::of(&extractor.extract(part));
+        let studs: Vec<(f64, f64)> = [records.connectivity.faces, records.connectors.faces]
+            .iter()
+            .flatten()
+            .filter(|face| face.gender == Gender::Male)
+            .inspect(|face| assert_eq!((face.origin[0], face.origin[2]), (0.0, 0.0), "{part}"))
+            .map(|face| (face.origin[1], face.sections[0].length))
+            .collect();
+        assert_eq!(studs, expected, "{part}");
+    }
+}
+
 fn peghole_pair(at_free_end: &str) -> String {
     format!(
         "0 Peghole Pair\n0 BFC CERTIFY CCW\n\
