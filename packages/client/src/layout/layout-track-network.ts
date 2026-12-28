@@ -78,6 +78,7 @@ function endKey(owner: number, piece: number, end: number): string {
 @injectable()
 export class LayoutLaidTrack implements ILaidTrack {
   private synced: ReadonlyArray<NetworkMember> = [];
+  private syncOwed = false;
 
   constructor(
     @inject(LAYOUT_LINK) private readonly link: LayoutLink,
@@ -131,7 +132,10 @@ export class LayoutLaidTrack implements ILaidTrack {
       changed = !was || !now || !sameMember(was, now);
     }
     this.synced = members;
+    changed = changed || this.syncOwed;
+    this.syncOwed = true;
     this.link.syncLaid(members, changed);
+    this.syncOwed = false;
   }
 
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T {

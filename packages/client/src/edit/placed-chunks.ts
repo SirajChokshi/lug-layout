@@ -1883,9 +1883,8 @@ export class PlacedChunks {
       from.viewHidden.length !== to.placeable.parts.count
     )
       return;
-    to.hideView(from.viewHidden);
     this.viewHiddenEntries.add(to);
-    if (to.drawn) this.showFarModel(to);
+    to.hideView(from.viewHidden);
   }
 
   awayCounts(): { parts: number; studs: number } {
@@ -1975,9 +1974,12 @@ export class PlacedChunks {
       added,
       removed,
       draw: () => {
-        for (const entry of removed) this.backend.setFarModel(entry.id, null);
+        for (const entry of removed) {
+          if (!this.live.has(entry)) this.backend.setFarModel(entry.id, null);
+        }
         for (const entry of added) {
-          if (entry.drawn && this.farModelOf(entry.placeable) !== null) this.showFarModel(entry);
+          if (this.live.has(entry) && entry.drawn && this.farModelOf(entry.placeable) !== null)
+            this.showFarModel(entry);
         }
         return { added, removed, report: this.rebuild(touched) };
       },

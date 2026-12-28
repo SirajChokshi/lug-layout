@@ -113,6 +113,10 @@ export class MeasureTool {
     this.relabel();
   }
 
+  refresh(): void {
+    this.relabel();
+  }
+
   clear(): void {
     this.rulers = [];
     this.draft = null;

@@ -69,6 +69,7 @@ import {
 } from "./part-clash.ts";
 import { RailTrack, type RailCarrier, type RailHead, type SwitchChoice } from "./rail-track.ts";
 import type { IVehicleIds } from "./vehicle-ids.ts";
+import { isLayoutPending } from "../layout/layout-link.ts";
 
 interface SavedSpan {
   readonly geometry: VehicleGeometry;
@@ -299,6 +300,7 @@ export interface IRailYard {
   runsAgainstLine(seat: RailSeat): boolean;
   ghost(seat: RailSeat): RailGhost;
   add(handle: ConsistHandle, members: ReadonlyArray<TrainMember>): void;
+  finishOwedTrains(): void;
   carry(trains: ReadonlyArray<CarriedTrain>, rails: RailTrack | null): void;
   ridingInstances(): ReadonlyMap<PlacedModel, ReadonlySet<number>>;
   gearFor(model: PlayModel): ReadonlyArray<PartVehicle>;
@@ -794,6 +796,7 @@ export class RailYard implements IRailYard {
   private readonly modelKeys = new WeakMap<PlayModel, number>();
   private nextModelKey = 0;
   private readonly parked: Parked[] = [];
+  private readonly owedStanding = new Set<Parked>();
   private changes = 0;
   private names = 0;
   private hidden = false;
@@ -1407,6 +1410,7 @@ export class RailYard implements IRailYard {
     parked.bodies?.dispose();
     for (const remainder of parked.remainders) remainder.dispose();
     this.parked.splice(index, 1);
+    this.owedStanding.delete(parked);
     this.changes++;
     this.registerGear();
   }
@@ -1423,6 +1427,7 @@ export class RailYard implements IRailYard {
       for (const remainder of parked.remainders) remainder.dispose();
     }
     this.parked.length = 0;
+    this.owedStanding.clear();
     this.changes++;
     this.registerGear();
     this.hideRiding();
@@ -2121,12 +2126,29 @@ export class RailYard implements IRailYard {
     return typeof stood === "string" ? null : stood;
   }
 
+  finishOwedTrains(): void {
+    for (const parked of this.owedStanding) {
+      if (this.parked.includes(parked)) this.restand(parked);
+      else this.owedStanding.delete(parked);
+    }
+  }
+
   private restand(parked: Parked): void {
+    try {
+      this.standParked(parked);
+      this.owedStanding.delete(parked);
+    } catch (error) {
+      if (isLayoutPending(error)) this.owedStanding.add(parked);
+      throw error;
+    }
+  }
+
+  private standParked(parked: Parked): void {
     this.changes++;
     const before = parked.seat;
     const stood = this.stoodAgain(parked);
     parked.seat = stood;
-    if (before && stood && standsAlike(before, stood)) {
+    if (before && stood && standsAlike(before, stood) && !this.owedStanding.has(parked)) {
       this.followLayers(parked);
       return;
     }
