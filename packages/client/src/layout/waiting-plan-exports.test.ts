@@ -5,7 +5,7 @@ import { trackToolId } from "../edit/track-edit-session.ts";
 import type { SheetDownload } from "../plan/plan-sheet-service.ts";
 import type { SheetRequest } from "../sheets/sheet-document.ts";
 import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
-import { PLAN_SERVICE, PLAN_SHEET_SERVICE } from "../tokens.ts";
+import { BOM_SERVICE, OUTCOMES, PLAN_SERVICE, PLAN_SHEET_SERVICE, SHEET_SETS } from "../tokens.ts";
 import { LAYOUT_ENGINE_STOPPED } from "./layout-link.ts";
 import { editorOn, settle, type Wire } from "./layout-worker-boundary.test-support.ts";
 
@@ -20,6 +20,7 @@ const disposals: Array<() => void> = [];
 
 afterEach(() => {
   for (const dispose of disposals.splice(0)) dispose();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -131,8 +132,38 @@ async function plannedWorld() {
     if (!archive.ok) throw new Error("the plan file couldn't be read");
     return { file: saved.fileName, showsModel: archive.value.outputs["plan.svg"].includes(MODEL) };
   };
+  const whilePartsAreCounted = (act: () => void): void => {
+    const boms = container.get(BOM_SERVICE);
+    const count = boms.billOfMaterials.bind(boms);
+    vi.spyOn(boms, "billOfMaterials").mockImplementationOnce(async (source, scope) => {
+      const list = await count(source, scope);
+      act();
+      return list;
+    });
+  };
+  const savedPlan = async (pending: ReturnType<typeof editor.exportPlan>) => {
+    const saved = await finished(pending);
+    const archive = saved && (await repository.readPlanArchive(saved.bytes));
+    const opened = archive?.ok ? archive.value : null;
+    const plan = opened?.manifest.plan;
+    return {
+      file: saved?.fileName,
+      plan: plan?.name,
+      tables: plan?.footprint.tables.length,
+      models: opened?.shards.flatMap(({ placements }) => placements).length,
+      printed: plan && opened?.outputs["plan.svg"].includes(plan.name),
+      printSheets: opened?.manifest.sheets,
+      issues: archive && !archive.ok ? archive.issues : undefined,
+      said: container.get(OUTCOMES).latest()?.text.headline,
+      error: editor.snapshot().fileError,
+    };
+  };
   return {
     editor,
+    plans,
+    sheetSets: container.get(SHEET_SETS),
+    whilePartsAreCounted,
+    savedPlan,
     place,
     sheets,
     planId,
@@ -235,6 +266,140 @@ it(
     release();
     expect(waiting).toBe(true);
     expect((await planFileOf(exporting)).showsModel).toBe(true);
+  },
+  TIMEOUT_MS,
+);
+
+type PlannedWorld = Awaited<ReturnType<typeof plannedWorld>>;
+
+const PLAN_SAVE_WAITS: ReadonlyArray<
+  readonly [
+    waiting: string,
+    saveWhile: (
+      world: PlannedWorld,
+      id: string,
+      act: () => void,
+    ) => ReturnType<PlannedWorld["savedPlan"]>,
+  ]
+> = [
+  [
+    "the layout worker works out what holds its models up",
+    async ({ editor, wire, held, release, savedPlan }, id, act) => {
+      wire.holdMain = true;
+      const exporting = editor.exportPlan(id);
+      expect(await held(exporting)).toBe(true);
+      act();
+      release();
+      return savedPlan(exporting);
+    },
+  ],
+  [
+    "its parts are counted",
+    ({ editor, whilePartsAreCounted, savedPlan }, id, act) => {
+      whilePartsAreCounted(act);
+      return savedPlan(editor.exportPlan(id));
+    },
+  ],
+];
+
+async function stationSavedWhileDeleting(
+  deleted: "Yard" | "Station",
+  saveWhile: (typeof PLAN_SAVE_WAITS)[number][1],
+) {
+  const world = await plannedWorld();
+  const { plans, sheetSets, frames, place } = world;
+  const room = { roomWidthMm: 1000, roomDepthMm: 1000, originChunkX: 40, originChunkZ: 40 };
+  plans.removePlan(world.planId);
+  plans.createPlan({ name: "Yard", ...room });
+  const station = plans.createPlan({ name: "Station", ...room, originChunkX: 0, originChunkZ: 0 });
+  plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  await place(0);
+  plans.createPlan({ name: "Harbour", ...room, originChunkX: 80 });
+  await frames();
+  await vi.waitFor(() => expect(sheetSets.loading()).toBe(false));
+  const { id } = sheetSets.add(station);
+  sheetSets.update(station, id, { name: "Station sheet" });
+  const idOf = (name: string) => plans.plans().find((plan) => plan.name === name)?.id ?? "";
+  const { printSheets, ...saved } = await saveWhile(world, station, () =>
+    plans.removePlan(idOf(deleted)),
+  );
+  return {
+    left: plans.plans().map(({ name }) => name),
+    ...saved,
+    lastPrintSheet: printSheets?.at(-1)?.name,
+  };
+}
+
+it.each(PLAN_SAVE_WAITS)(
+  "saves the plan it was asked for when an earlier plan is deleted while %s, and none when that plan itself is",
+  async (_waiting, saveWhile) => {
+    expect({
+      earlier: await stationSavedWhileDeleting("Yard", saveWhile),
+      itself: await stationSavedWhileDeleting("Station", saveWhile),
+    }).toEqual({
+      earlier: {
+        left: ["Station", "Harbour"],
+        file: "World-1.station.brrplan.zip",
+        plan: "Station",
+        tables: 1,
+        models: 2,
+        printed: true,
+        lastPrintSheet: "Station sheet",
+        said: 'Saved plan "Station" to World-1.station.brrplan.zip',
+        error: null,
+      },
+      itself: {
+        left: ["Yard", "Harbour"],
+        said: "Save the plan file",
+        error:
+          'Save the plan file: "Station" is no longer open · open it again or export another plan',
+      },
+    });
+  },
+  TIMEOUT_MS,
+);
+
+async function secondTablesSheetSaved(removed: "first" | "second") {
+  const { editor, plans, planId, sheetSets, frames, whilePartsAreCounted, savedPlan } =
+    await plannedWorld();
+  plans.drawTable({ minX: 1280, minZ: -640, maxX: 2560, maxZ: 640 });
+  await frames();
+  const [first, second] =
+    plans
+      .plans()
+      .find((plan) => plan.id === planId)
+      ?.footprint.tables.map(({ id }) => id) ?? [];
+  if (first === undefined || second === undefined) throw new Error("the plan has two tables");
+  await vi.waitFor(() => expect(sheetSets.loading()).toBe(false));
+  const { id } = sheetSets.add(planId);
+  const area = { kind: "table", tableId: second } as const;
+  sheetSets.update(planId, id, { name: "Second table", area });
+  if (removed === "first") {
+    whilePartsAreCounted(() => plans.removeTable(planId, first));
+  } else {
+    plans.removeTable(planId, second);
+    await frames();
+    whilePartsAreCounted(() => editor.undo(0));
+  }
+  const saved = await savedPlan(editor.exportPlan(planId));
+  return {
+    issues: saved.issues,
+    tablesLeft: plans.plans()[0]?.footprint.tables.length,
+    tablesInFile: saved.tables,
+    sheetOf: saved.printSheets?.find(({ name }) => name === "Second table")?.area,
+  };
+}
+
+it(
+  "keeps a print sheet on its own table in the saved plan file when another table is removed while its parts are counted, and saves a file that opens when undo brings the sheet's table back meanwhile",
+  async () => {
+    expect({
+      otherRemoved: await secondTablesSheetSaved("first"),
+      ownBroughtBack: await secondTablesSheetSaved("second"),
+    }).toEqual({
+      otherRemoved: { tablesLeft: 1, tablesInFile: 2, sheetOf: { kind: "table", table: 2 } },
+      ownBroughtBack: { tablesLeft: 2, tablesInFile: 1, sheetOf: { kind: "tables" } },
+    });
   },
   TIMEOUT_MS,
 );
