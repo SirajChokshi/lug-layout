@@ -9,7 +9,8 @@ import {
   loopbackLayout,
   messageChannelPorts,
 } from "../layout/layout-module.test-support.ts";
-import { LAYOUT_PENDING } from "../layout/layout-link.ts";
+import { LAYOUT_PENDING, isLayoutPending } from "../layout/layout-link.ts";
+import { runEditorAction } from "../commands/editor-commands.ts";
 import { LAYOUT_FOCUS } from "../input/key-focus.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
 import {
@@ -419,6 +420,277 @@ it(
       expect(clearance).not.toHaveBeenCalled();
     }
     clearance.mockRestore();
+  },
+  TIMEOUT_MS,
+);
+
+it.each<{
+  readonly act: string;
+  readonly mode: string;
+  readonly selected: number;
+  readonly clicked?: boolean;
+  readonly taken: (editor: IEditor, laid: ReturnType<IEditor["selectedPlacements"]>) => void;
+}>([
+  {
+    act: "a laid piece is picked from a list",
+    mode: "select",
+    selected: 1,
+    taken: (editor, laid) => editor.selectPlacements(laid.slice(0, 1)),
+  },
+  {
+    act: "the tape measure is picked",
+    mode: "measure",
+    selected: 0,
+    taken: (editor) => editor.inOrder(() => editor.setMeasuring(true), false, "tool"),
+  },
+  {
+    act: "the table tool is picked",
+    mode: "table",
+    selected: 0,
+    taken: (editor) => editor.inOrder(() => editor.setTableTool(true), false, "tool"),
+  },
+  {
+    act: "a note tool is picked",
+    mode: "zone",
+    selected: 0,
+    taken: (editor) => editor.inOrder(() => editor.setNoteTool("zone"), false, "tool"),
+  },
+  {
+    act: "the plan is opened",
+    mode: "select",
+    selected: 0,
+    taken: (editor) => editor.putDownTrack(),
+  },
+  {
+    act: "Measure follows a panel choice",
+    mode: "measure",
+    selected: 0,
+    clicked: true,
+    taken: (editor) => editor.inOrder(() => editor.setMeasuring(true), false, "tool"),
+  },
+  {
+    act: "Plan follows a panel choice",
+    mode: "select",
+    selected: 0,
+    clicked: true,
+    taken: (editor) => editor.putDownTrack(),
+  },
+])(
+  "puts the track down at once when $act while the engine checks the next piece beside a table seam",
+  async ({ mode, selected, clicked, taken }) => {
+    const frames: FrameRequestCallback[] = [];
+    const { editor, backend, container } = await editorAnsweredByMessage(frames);
+    const settled = () => answeredBetweenFrames(editor, frames);
+    const plans = container.get(PLAN_SERVICE);
+    plans.drawTable({ minX: -1280, minZ: -1280, maxX: 320, maxZ: 1280 });
+    await settled();
+    plans.drawTable({ minX: 320, minZ: -1280, maxX: 2880, maxZ: 1280 });
+    await settled();
+    await chosen(editor, STRAIGHTS);
+    backend.aim(-960, 0);
+    editor.pointerMove(0, 0);
+    await settled();
+    editor.dragStart(0, 0);
+    backend.aim(-320, 0);
+    editor.dragMove(0, 0);
+    await settled();
+    editor.dragEnd(0, 0, 0);
+    await settled();
+    editor.chooseItem(null);
+    editor.selectAll();
+    const laid = editor.selectedPlacements();
+    await chosen(editor, STRAIGHTS);
+    editor.pointerMove(0, 0);
+    await settled();
+    const offered = editor.snapshot().track?.extend != null;
+    if (clicked) editor.selectTrackChoice((editor.snapshot().track?.extend?.index ?? 0) + 1);
+    else editor.cycleTrackChoice(1);
+    const checking = editor.layoutWaiting();
+    taken(editor, laid);
+    const now = { mode: editor.snapshot().mode, selected: editor.selectedPlacements().length };
+    await settled();
+
+    expect({ offered, checking, now, later: editor.snapshot().mode }).toEqual({
+      offered: true,
+      checking: true,
+      now: { mode, selected },
+      later: mode,
+    });
+  },
+  TIMEOUT_MS,
+);
+
+async function gapBesideSeam() {
+  const frames: FrameRequestCallback[] = [];
+  const started = await editorAnsweredByMessage(frames);
+  const { editor, backend, container } = started;
+  const settled = () => answeredBetweenFrames(editor, frames);
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable({ minX: -2560, minZ: -1280, maxX: 320, maxZ: 1280 });
+  await settled();
+  plans.drawTable({ minX: 320, minZ: -1280, maxX: 2880, maxZ: 1280 });
+  await settled();
+  const run = await importUsersBricks(editor, "my-run-with-a-gap.ldr", [
+    "1 16 -640 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  ]);
+  await placeAt(editor, backend, run, 0, 0);
+  await settled();
+  editor.chooseItem(null);
+  await settled();
+  const drawing = container.get(TRACK_WORLD).drawing();
+  if (!drawing) throw new Error("no track drawing");
+  const closuresPending = () => {
+    try {
+      drawing.loops();
+      return false;
+    } catch (error) {
+      if (isLayoutPending(error)) return true;
+      throw error;
+    }
+  };
+  const untilClosuresPending = async () => {
+    for (let frame = 0; frame < 500 && !closuresPending(); frame++) {
+      for (const next of frames.splice(0)) next(performance.now());
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    return closuresPending();
+  };
+  const hoverGap = async () => {
+    await settled();
+    const [gap] = editor.snapshot().track?.loops.closures ?? [];
+    if (!gap) throw new Error("no closure is offered for the gap");
+    editor.previewTrackLoop(gap.key);
+    return editor.layoutWaiting();
+  };
+  return { ...started, settled, untilClosuresPending, hoverGap };
+}
+
+it.each<{
+  readonly when: string;
+  readonly hover: boolean;
+  readonly mode: string;
+  readonly taken: (editor: IEditor) => void;
+}>([
+  {
+    when: "Measure follows a gap scan",
+    hover: false,
+    mode: "measure",
+    taken: (editor) => editor.inOrder(() => editor.setMeasuring(true), false, "tool"),
+  },
+  {
+    when: "Plan follows a gap scan",
+    hover: false,
+    mode: "select",
+    taken: (editor) => editor.putDownTrack(),
+  },
+  {
+    when: "Measure follows a gap hover",
+    hover: true,
+    mode: "measure",
+    taken: (editor) => editor.inOrder(() => editor.setMeasuring(true), false, "tool"),
+  },
+  {
+    when: "Plan follows a gap hover",
+    hover: true,
+    mode: "select",
+    taken: (editor) => editor.putDownTrack(),
+  },
+])(
+  "puts the track down at once when $when the engine is still checking",
+  async ({ hover, mode, taken }) => {
+    const { editor, settled, untilClosuresPending, hoverGap } = await gapBesideSeam();
+    editor.chooseItem(STRAIGHTS);
+    const checking = hover ? await hoverGap() : await untilClosuresPending();
+    taken(editor);
+    const now = editor.snapshot().mode;
+    await settled();
+
+    expect({ checking, now, later: editor.snapshot().mode }).toEqual({
+      checking: true,
+      now: mode,
+      later: mode,
+    });
+  },
+  TIMEOUT_MS,
+);
+
+const CROSSOVER = "track-blueprint:crossover:ldraw:74746@8";
+
+it(
+  "leaves a dropped track blueprint behind when Escape follows Measure during a gap scan",
+  async () => {
+    const { editor, container, settled, untilClosuresPending } = await gapBesideSeam();
+    editor.chooseItem(CROSSOVER);
+    const held = editor.snapshot().track?.held != null;
+    const checking = await untilClosuresPending();
+    editor.inOrder(() => editor.setMeasuring(true), false, "tool");
+    const measuring = editor.snapshot().mode;
+    const camera = container.get(EDITOR_CAMERA);
+    editor.inOrder(() => runEditorAction(editor, camera, "select-tool", 0), false, "cancel");
+    await settled();
+
+    expect({ held, checking, measuring, after: editor.snapshot().mode }).toEqual({
+      held: true,
+      checking: true,
+      measuring: "measure",
+      after: "select",
+    });
+  },
+  TIMEOUT_MS,
+);
+
+it.each<{
+  readonly next: string;
+  readonly taken: (started: Started) => void;
+}>([
+  { next: "a track blueprint is picked up", taken: ({ editor }) => editor.chooseItem(CROSSOVER) },
+  {
+    next: "a drag toward an open end starts",
+    taken: ({ editor, backend }) => {
+      editor.dragStart(0, 0);
+      backend.aim(160, 0);
+      editor.dragMove(0, 0);
+    },
+  },
+])(
+  "keeps the new preview when $next while a next piece clicked in the track panel is still being checked",
+  async ({ taken }) => {
+    const shown = async (clicked: boolean) => {
+      const started = await gapBesideSeam();
+      const { editor, backend, settled } = started;
+      const scene: ISceneBackend = backend;
+      const ghost = vi.spyOn(scene, "setGhost");
+      const ends = vi.spyOn(scene, "setTrackEnds");
+      await chosen(editor, STRAIGHTS);
+      backend.aim(-160, 0);
+      editor.pointerMove(0, 0);
+      await settled();
+      taken(started);
+      await settled();
+      editor.dragCancel();
+      await chosen(editor, STRAIGHTS);
+      backend.aim(-160, 0);
+      editor.pointerMove(0, 0);
+      await settled();
+      const offered = editor.snapshot().track?.extend;
+      if (!offered) throw new Error("no next piece is offered");
+      if (clicked) editor.selectTrackChoice(offered.index + 1);
+      const checking = clicked ? editor.layoutWaiting() : true;
+      taken(started);
+      await settled();
+      return {
+        checking,
+        ghost: ghost.mock.calls.at(-1)?.[0]?.count ?? 0,
+        targets: (ends.mock.calls.at(-1)?.[0] ?? [])
+          .filter((end) => end.kind === "target")
+          .map((end) => [end.xLdu, end.zLdu]),
+      };
+    };
+    const plain = await shown(false);
+
+    expect(plain.targets).toHaveLength(1);
+    expect(await shown(true)).toEqual(plain);
   },
   TIMEOUT_MS,
 );

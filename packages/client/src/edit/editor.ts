@@ -12689,7 +12689,7 @@ export class Editor implements IEditor, IEditedWorld {
   private refuseLay(layerReason: LayerReason, sample: EditSample | null): void {
     this.tracks.refuseOnLayer(layerReason);
     const at = sample ?? { x: this.hoverX, z: this.hoverZ, rot: 0 };
-    const item = sample?.item ?? this.activeTrackTool() ?? "";
+    const item = sample?.item ?? this.tracks.activeTool() ?? "";
     this.refuse(this.refusedFor(item, at, layerReason), null, LAY_TRACK);
   }
 
@@ -12967,10 +12967,6 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private activeTrackTool(): string | null {
-    return this.tracks.view().trackTools.find((tool) => tool.active)?.item ?? null;
-  }
-
   extendTrack(turn: ExtensionTurn | null, eventTimeMs: number): void {
     this.settleEdit(() => {
       if (this.state.mode !== "track" || this.state.readOnly || this.tracks.holding()) return;
@@ -12992,12 +12988,17 @@ export class Editor implements IEditor, IEditedWorld {
     if (
       this.replayingInput === null &&
       !this.deferredWork.has("track preview") &&
+      !this.deferredWork.has("track choice") &&
       !this.deferredWork.has("aim") &&
       !this.layoutLink.waiting
     ) {
       return false;
     }
     this.refreshTrackPreview();
+    if (this.deferredWork.has("track choice")) {
+      this.paintTrackPreviewNow();
+      this.deferredWork.delete("track choice");
+    }
     return true;
   }
 
@@ -13118,8 +13119,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.settleEdit(() => {
       if (this.state.mode !== "track") return;
       this.catchUpTrackPreview();
-      const view = this.tracks.selectChoice(index);
-      if (view) this.update(view);
+      if (this.tracks.selectChoice(index)) this.paintTrackPreview();
     });
   }
 
@@ -13138,10 +13138,23 @@ export class Editor implements IEditor, IEditedWorld {
   previewTrackLoop(key: string | null): void {
     this.settleEdit(() => {
       if (this.state.mode !== "track") return;
-      const view = this.tracks.previewLoop(key);
-      if (view) this.update(view);
+      if (this.tracks.previewLoop(key)) this.paintTrackPreview();
     });
   }
+
+  private paintTrackPreview(): void {
+    this.settleOr("track choice", this.paintTrackPreviewNow);
+  }
+
+  private readonly paintTrackPreviewNow = (): void => {
+    if (this.state.mode !== "track") return;
+    const view = this.tracks.holding()
+      ? (this.heldPieceView() ?? this.tracks.view())
+      : this.tracks.dragging()
+        ? this.tracks.refreshDragPreview(true)
+        : this.tracks.paintPreview();
+    if (view) this.update(view);
+  };
 
   closeTrackLoop(key: string | null, eventTimeMs: number): void {
     this.settleEdit(() => {
@@ -13351,13 +13364,13 @@ export class Editor implements IEditor, IEditedWorld {
     this.queueClick(null);
     this.cancelGestureNow(!this.state.readOnly && this.queuedGroup !== null);
     if (id !== null && this.appendTrackPiece(id)) return;
-    const toolBefore = this.activeTrackTool();
+    const toolBefore = this.tracks.activeTool();
     if (id !== null && this.tracks.pick(id)) {
       this.active = null;
       this.select([]);
       const entering = this.state.mode !== "track";
       if (entering) this.trackWorld.setObstacles();
-      if (entering || this.activeTrackTool() !== toolBefore) {
+      if (entering || this.tracks.activeTool() !== toolBefore) {
         this.tracks.armNear(this.hitX, this.hitZ);
       }
       this.update({
@@ -13377,7 +13390,7 @@ export class Editor implements IEditor, IEditedWorld {
         mode: "select",
         activeItem: null,
         heldVehicleIssue: null,
-        ...this.tracks.view(),
+        ...this.droppedTrackView(),
       });
       if (id === null) return;
     }
@@ -34901,6 +34914,26 @@ export class Editor implements IEditor, IEditedWorld {
     return changed && !this.modelTrackOwed;
   }
 
+  private droppedTrackView(): Partial<TrackEditView> {
+    const view = this.trackViewSoon();
+    const shown = this.state.track;
+    if (view.track !== undefined || shown === null) return view;
+    return {
+      track: {
+        ...shown,
+        held: null,
+        drag: null,
+        extend: null,
+        extendMixedRails: [],
+        lastMismatched: [],
+        overhangs: 0,
+        seams: 0,
+        room: null,
+        preview: null,
+      },
+    };
+  }
+
   private trackViewSoon(): Partial<ReturnType<ITrackEditSession["view"]>> {
     try {
       const view = this.tracks.view();
@@ -35706,7 +35739,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.notes.resetWorld();
     for (const listener of this.worldClosedListeners) listener();
     if (this.state.mode === "track") {
-      if (this.tracks.holding()) this.chooseItem(this.activeTrackTool());
+      if (this.tracks.holding()) this.chooseItem(this.tracks.activeTool());
     } else if (opening !== "reloaded" || !this.keepsToolOnReload()) {
       this.chooseItem(null);
     }
