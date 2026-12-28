@@ -14683,7 +14683,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const tip = onto === -1 ? null : this.holePins.tip(model, onto, this.tipAt);
     if (tip === null || tip === this.tipThatMisfits?.orientation) return UPRIGHT;
-    return tip;
+    return this.seatsSlanted(source) ? UPRIGHT : tip;
   }
 
   private standsBackUpWhereItsTipMisfits(): boolean {
@@ -14918,20 +14918,36 @@ export class Editor implements IEditor, IEditedWorld {
     return false;
   }
 
-  private followSlanted(placeable: Placeable): boolean {
-    const family = this.turnedFrames.familyOf(placeable.id);
-    if (family === null && !this.placedSlantedNear()) return false;
-    const sourceId = family?.source ?? placeable.id;
-    const heldRot = isRot90(this.placeRot) ? this.placeRot : 0;
-    const sourceRot = ((family?.sourceRot ?? 0) + heldRot) & 3;
-    const sourceRef = family === null ? null : this.catalog.itemRefId(sourceId);
-    const source =
-      family === null
-        ? placeable
-        : sourceRef === null
-          ? undefined
-          : this.catalog.placeables()[sourceRef];
-    if (!source || this.layoutModule.status.state !== "loaded") return false;
+  private seatsSlanted(item: string): boolean {
+    if (!this.placedSlantedNear() || this.layoutModule.status.state !== "loaded") return false;
+    const refId = this.catalog.itemRefId(item);
+    const source = refId === null ? undefined : this.catalog.placeables()[refId];
+    if (!source) return false;
+    const turn = this.heldTurns.get(item) ?? 0;
+    const rot = isRot90(turn) ? turn : 0;
+    if (this.findsNormalSeat(source, rot)) return false;
+    const seat = this.slantedSeat(source, rot);
+    if (seat === null) return false;
+    return seat[SEAT_WRAPPED] === 0 || this.turnedCopyFor(item, item, rot, seat).kind !== "refused";
+  }
+
+  private findsNormalSeat(source: Placeable, rot: number): boolean {
+    const { model } = this.connectedOf(source);
+    if (this.catalog.baked(source)?.lattice?.framed !== true)
+      return this.seatOnConnector(model, true, rot);
+    if (!this.seatInFrame(model, rot)) return false;
+    if (isZeroOffset(this.frameOffset)) return true;
+    this.measureFromFileOrigin(source);
+    return !isZeroOffset(this.sourceOffset);
+  }
+
+  private turnedCopyFor(held: string, source: string, sourceRot: number, seat: Float64Array) {
+    const turn = Array.from(seat.subarray(SEAT_TURN, SEAT_SHIFT));
+    const shift = Array.from(seat.subarray(SEAT_WRAPPER_SHIFT, SEAT_WRAPPER_SHIFT + 3));
+    return this.turnedFrames.variantFor(held, source, sourceRot, { turn, shift });
+  }
+
+  private slantedSeat(source: Placeable, sourceRot: number) {
     this.flushSlanted();
     const heldConnected = this.connectedOf(source);
     const reach = this.pick.radiusLdu;
@@ -14953,8 +14969,7 @@ export class Editor implements IEditor, IEditedWorld {
     const heldOpening = openings[0];
     const held = heldOpening?.open ?? null;
     const heldBody = heldOpening?.body ?? null;
-    if (held === null || held.length === 0 || heldBody === null)
-      return this.leaveSlanted(family, sourceId, sourceRot);
+    if (held === null || held.length === 0 || heldBody === null) return null;
     const query = this.slantedQuery;
     query.begin(held, heldBody, sourceRot, this.ray, reach);
     for (let i = 0; i < nearby.length; i++) {
@@ -14966,7 +14981,24 @@ export class Editor implements IEditor, IEditedWorld {
       const handle = model.handle;
       query.place(model.id, placedBody, handle.x, handle.yPlates * PLATE_LDU, handle.z, handle.rot);
     }
-    const seat = query.seat(this.slantedLink, source.frameShift, source.seatOffset);
+    return query.seat(this.slantedLink, source.frameShift, source.seatOffset);
+  }
+
+  private followSlanted(placeable: Placeable): boolean {
+    const family = this.turnedFrames.familyOf(placeable.id);
+    if (family === null && !this.placedSlantedNear()) return false;
+    const sourceId = family?.source ?? placeable.id;
+    const heldRot = isRot90(this.placeRot) ? this.placeRot : 0;
+    const sourceRot = ((family?.sourceRot ?? 0) + heldRot) & 3;
+    const sourceRef = family === null ? null : this.catalog.itemRefId(sourceId);
+    const source =
+      family === null
+        ? placeable
+        : sourceRef === null
+          ? undefined
+          : this.catalog.placeables()[sourceRef];
+    if (!source || this.layoutModule.status.state !== "loaded") return false;
+    const seat = this.slantedSeat(source, sourceRot);
     if (seat === null) return this.leaveSlanted(family, sourceId, sourceRot);
     if (this.slantedPartsStaged !== this.slantedPartsCount) {
       this.stageSlantedParts();
@@ -14986,9 +15018,7 @@ export class Editor implements IEditor, IEditedWorld {
       );
       return true;
     }
-    const turn = Array.from(seat.subarray(SEAT_TURN, SEAT_SHIFT));
-    const shift = Array.from(seat.subarray(SEAT_WRAPPER_SHIFT, SEAT_WRAPPER_SHIFT + 3));
-    const lookup = this.turnedFrames.variantFor(placeable.id, sourceId, sourceRot, { turn, shift });
+    const lookup = this.turnedCopyFor(placeable.id, sourceId, sourceRot, seat);
     switch (lookup.kind) {
       case "variant": {
         if (lookup.item !== placeable.id) {
@@ -14996,7 +15026,7 @@ export class Editor implements IEditor, IEditedWorld {
           return true;
         }
         const folded = this.turnedFrames.familyOf(placeable.id)?.compensation ?? [0, 0, 0];
-        const settled = query.settle(
+        const settled = this.slantedQuery.settle(
           this.slantedLink,
           seat.subarray(SEAT_POSE, SEAT_POSE + 4),
           fileShift(placeable),
@@ -15175,21 +15205,7 @@ export class Editor implements IEditor, IEditedWorld {
   ): FrameRefusal | null {
     const { frameOffset, frameSeat } = this;
     if (seeksConnectors) this.keepsPickedFrame = false;
-    const boxSeated =
-      seeksConnectors &&
-      this.layoutLink.boxSeat(
-        held,
-        isRot90(this.placeRot) ? this.placeRot : 0,
-        this.ray,
-        this.assistLdu,
-        this.boxSeatAnswer,
-      );
-    if (boxSeated) {
-      frameOffset.set(this.boxSeatAnswer.subarray(0, 3));
-      frameSeat.set(this.boxSeatAnswer.subarray(3, 6));
-    }
-    const seated =
-      boxSeated || (seeksConnectors && this.seatOnConnector(held, this.carriesUprightStud(held)));
+    const seated = seeksConnectors && this.seatInFrame(held, this.placeRot);
     this.normalSeatFound = seated;
     if (seated && isZeroOffset(frameOffset)) {
       this.pick.x = frameSeat[0] ?? this.pick.x;
@@ -15217,6 +15233,23 @@ export class Editor implements IEditor, IEditedWorld {
       return null;
     }
     return this.holdVariantAt(placeable, this.sourceOffset, seated);
+  }
+
+  private seatInFrame(held: ModelConnectors, rot: number): boolean {
+    if (
+      this.layoutLink.boxSeat(
+        held,
+        isRot90(rot) ? rot : 0,
+        this.ray,
+        this.assistLdu,
+        this.boxSeatAnswer,
+      )
+    ) {
+      this.frameOffset.set(this.boxSeatAnswer.subarray(0, 3));
+      this.frameSeat.set(this.boxSeatAnswer.subarray(3, 6));
+      return true;
+    }
+    return this.seatOnConnector(held, this.carriesUprightStud(held), rot);
   }
 
   private leavingSeat = false;
@@ -15285,10 +15318,14 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private seatOnConnector(held: ModelConnectors, pegsAndHolesOnly: boolean): boolean {
+  private seatOnConnector(
+    held: ModelConnectors,
+    pegsAndHolesOnly: boolean,
+    turn = this.placeRot,
+  ): boolean {
     const count = this.connectorsNearRay(this.assistLdu);
     this.measurePartUnderCursor(count);
-    const rot = isRot90(this.placeRot) ? this.placeRot : 0;
+    const rot = isRot90(turn) ? turn : 0;
     let found = false;
     try {
       if (count > 0) {
