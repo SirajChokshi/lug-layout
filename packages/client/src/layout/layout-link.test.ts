@@ -923,7 +923,7 @@ it("lets the page run while a stopped layout worker is replaced, so work waiting
 
   expect({ answer, tries, state: link.status.state }).toEqual({
     answer: [7],
-    tries: 3,
+    tries: 2,
     state: "loaded",
   });
 });

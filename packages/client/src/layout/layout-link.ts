@@ -1261,13 +1261,14 @@ export class LayoutLink {
 
   private watchAlive(): void {
     if (!this.watched) return;
-    this.heardAt = performance.now();
     if (this.owedReplies <= 0) {
       if (this.aliveTimer !== null) clearTimeout(this.aliveTimer);
       this.aliveTimer = null;
       return;
     }
-    if (this.aliveTimer === null) this.aliveTimer = setTimeout(this.checkAlive, SILENT_WORKER_MS);
+    if (this.aliveTimer !== null) return;
+    this.heardAt = performance.now();
+    this.aliveTimer = setTimeout(this.checkAlive, SILENT_WORKER_MS);
   }
 
   private crashed = false;
@@ -1344,7 +1345,7 @@ export class LayoutLink {
     if (this.editsQueued) this.rememberBatch(this.batchWords.words, this.batchWords.count);
     this.editsQueued = false;
     this.batchWords.reset();
-    this.current = { state: "loading" };
+    this.forgetAnswers();
     this.askToStart(module, (reply) => {
       this.recovering = false;
       if (reply.kind !== "ready") {
@@ -1374,7 +1375,6 @@ export class LayoutLink {
       this.watchAlive();
       const runFrames = new Map(this.runFrameWaits);
       this.runFrameWaits.clear();
-      this.forgetAnswers();
       this.holdBatch();
       const held = this.heldPosts.splice(0);
       this.flushFacts(endpoint);
@@ -1406,12 +1406,12 @@ export class LayoutLink {
       this.coverage.settle();
       this.arriveNow();
     });
+    if (this.endpoint === null) return;
+    if (this.supportChanged) this.requestSupportSettle();
+    this.coverage.forget();
   }
 
   private forgetAnswers(): void {
-    this.coverage.forget();
-    for (const waiting of this.runFrameWaits.values()) waiting.settle(null);
-    this.runFrameWaits.clear();
     this.answers.forgetUnanswered();
     if (!this.aimSlot.answered) this.aimSlot.kept = false;
     this.flightIds.fill(NO_FLIGHT);
@@ -1426,6 +1426,7 @@ export class LayoutLink {
     this.editorPruneAt = EDITOR_TICKETS;
     this.editorEpoch++;
     this.engineAnswers.clear();
+    if (this.supportOwed) this.supportChanged = true;
     this.supportAnswer = null;
     this.supportSettling = false;
     this.worldA ^= 1;
@@ -1446,6 +1447,7 @@ export class LayoutLink {
   }
 
   private readonly receive = (reply: LayoutReply): void => {
+    if (this.watched) this.heardAt = performance.now();
     this.heard(reply);
     if (reply.kind !== "failed") this.watchAlive();
   };
@@ -1694,7 +1696,8 @@ export class LayoutLink {
 
   flush(): void {
     const endpoint = this.endpoint;
-    if (!endpoint || this.current.state !== "loaded" || this.batchWords.count === 0) return;
+    if (!endpoint || this.recovering || this.current.state !== "loaded") return;
+    if (this.batchWords.count === 0) return;
     this.sending++;
     try {
       this.sendBatch(endpoint);
@@ -3679,7 +3682,7 @@ export class LayoutLink {
   };
 
   get waiting(): boolean {
-    return this.owedReplies > 0;
+    return this.recovering || this.owedReplies > 0;
   }
 
   get owed(): number {
