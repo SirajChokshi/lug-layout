@@ -8415,6 +8415,121 @@ describe("worlds and models left unreachable", () => {
     );
   });
 
+  it("refuses another member's file and a shelf kit from the moment one file is picked, so the first member's layout stays on its way to the cursor, and takes the next one after it", async () => {
+    const edited = new ModelYard();
+    const { session, repository, container } = await sessionOnIndexedDb({ edited });
+    const { bytes } = await shedArchive(repository);
+    await session.addKitFiles(oneKitFile(bytes));
+    const shelfKit = session.view().kits[0]?.id ?? "";
+    const landing = Promise.withResolvers<void>();
+    const waiting = Promise.withResolvers<void>();
+    edited.reached = async (step) => {
+      if (step !== "hold") return;
+      waiting.resolve();
+      await landing.promise;
+    };
+    const ada = { name: "adas-shed.brr.zip", bytes };
+    const bob = { name: "bobs-shed.brr.zip", bytes };
+
+    const picked = [session.addToWorld(ada), session.addToWorld(bob), session.placeKit(shelfKit)];
+    await waiting.promise;
+    picked.push(session.addToWorld(bob), session.placeKit(shelfKit));
+    landing.resolve();
+    const taken = await Promise.all(picked);
+    const held = edited.heldKits.length;
+    const refusals = container
+      .get(OUTCOMES)
+      .recent()
+      .filter(({ outcome }) => outcome.status === "refused")
+      .map(({ text }) => `${text.headline}: ${text.detail}`);
+    const next = await session.addToWorld(bob);
+    const kitAfterKit = await Promise.all([session.placeKit(shelfKit), session.placeKit(shelfKit)]);
+
+    expect({ taken, held, refusals, next, kitAfterKit }).toEqual({
+      taken: [true, false, false, false, false],
+      held: 1,
+      refusals: [
+        "Add to this world: an import is still running",
+        "Place the kit: an import is still running",
+        "Add to this world: an import is still running",
+        "Place the kit: an import is still running",
+      ],
+      next: true,
+      kitAfterKit: [true, true],
+    });
+  });
+
+  it("refuses another member's file and a shelf kit while a member's file is reviewed and added, and takes the next one once the review is closed, cancelled or failed", async () => {
+    const edited = new ModelYard();
+    const { session, repository } = await sessionOnIndexedDb({ edited });
+    const { bytes } = await shedArchive(repository);
+    await session.addKitFiles(oneKitFile(bytes));
+    const shelfKit = session.view().kits[0]?.id ?? "";
+    const ada = { name: "adas-shed.brr.zip", bytes };
+    const bob = { name: "bobs-shed.brr.zip", bytes };
+    const others = () =>
+      Promise.all([
+        session.addToWorld(bob),
+        session.reviewMemberWorld(bob, async (review) => {
+          await review.apply({
+            selected: review.contributions.map(({ id }) => id),
+            placement: "hold",
+          });
+        }),
+        session.placeKit(shelfKit),
+      ]);
+    const reading: Array<string | null> = [];
+    const during: Array<Promise<ReadonlyArray<boolean>>> = [];
+    const preview = edited.previewMemberFile.bind(edited);
+    vi.spyOn(edited, "previewMemberFile").mockImplementationOnce((source) => {
+      reading.push(session.view().openingFile?.file ?? null);
+      during.push(others());
+      return preview(source);
+    });
+    edited.reached = async (step) => {
+      if (step !== "hold") return;
+      edited.reached = () => Promise.resolve();
+      during.push(others());
+    };
+    const reviewing = session.reviewMemberWorld(ada, async (review) => {
+      during.push(others());
+      void review.apply({
+        selected: review.contributions.map(({ id }) => id),
+        placement: "hold",
+      });
+    });
+    during.push(others());
+    const applied = await reviewing;
+    const held = edited.heldKits.length;
+    const broken = await session.reviewMemberWorld(
+      { name: "broken.brr.zip", bytes: new Uint8Array() },
+      async () => undefined,
+    );
+    const cancelled = await session.reviewMemberWorld(bob, async () => undefined);
+    const thrown = await session
+      .reviewMemberWorld(bob, () => Promise.reject(new Error("the review broke")))
+      .catch((error: unknown) => String(error));
+    const next = await session.placeKit(shelfKit);
+
+    expect({ applied, held, reading, during: await Promise.all(during) }).toEqual({
+      applied: true,
+      held: 1,
+      reading: ["adas-shed.brr.zip"],
+      during: [
+        [false, false, false],
+        [false, false, false],
+        [false, false, false],
+        [false, false, false],
+      ],
+    });
+    expect({ broken, cancelled, thrown, next }).toEqual({
+      broken: false,
+      cancelled: false,
+      thrown: "Error: the review broke",
+      next: true,
+    });
+  });
+
   it("saves an edit made while a world file is still being read, and keeps it when the new world takes over", async () => {
     const edited = new ModelYard();
     const { session, repository } = await sessionOnIndexedDb({ edited });

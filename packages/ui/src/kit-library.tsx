@@ -5,9 +5,13 @@ import { useConfirmations } from "./confirm-dialog.tsx";
 import { downloadBlob } from "./download.ts";
 import { chosenFiles } from "./model-files.ts";
 
-const KIT_FIELDS = ["kits", "readOnly", "status", "storageError"] as const satisfies ReadonlyArray<
-  keyof EditorSnapshot
->;
+const KIT_FIELDS = [
+  "kits",
+  "openingFile",
+  "readOnly",
+  "status",
+  "storageError",
+] as const satisfies ReadonlyArray<keyof EditorSnapshot>;
 
 type KitSnapshot = Pick<EditorSnapshot, (typeof KIT_FIELDS)[number]>;
 
@@ -53,7 +57,7 @@ function sameKitInputs(before: KitLibraryProps, after: KitLibraryProps): boolean
 export const KitLibrary = memo(function KitLibrary({ editor, snapshot }: KitLibraryProps) {
   const confirmations = useConfirmations();
   const input = useRef<HTMLInputElement>(null);
-  const { kits, readOnly } = snapshot;
+  const { kits, openingFile, readOnly } = snapshot;
   const stored = snapshot.status === "ready" && snapshot.storageError === null;
   const onAdd = (event: ChangeEvent<HTMLInputElement>): void => {
     const field = event.currentTarget;
@@ -98,7 +102,7 @@ export const KitLibrary = memo(function KitLibrary({ editor, snapshot }: KitLibr
                     type="button"
                     className="palette-kit"
                     data-kit={kit.id}
-                    disabled={readOnly}
+                    disabled={readOnly || openingFile !== null}
                     onClick={() => void editor.placeKit(kit.id)}
                   >
                     <span className="palette-kit-name">{kit.name}</span>
