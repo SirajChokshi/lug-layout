@@ -261,7 +261,7 @@ it.each([
   },
 );
 
-it("shows an unnamed version under the name it will be saved with once an older version is deleted", () => {
+it("shows an unnamed version under the name it will be saved with once an older version is deleted, and names each version's Compare button after it", () => {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -277,6 +277,7 @@ it("shows an unnamed version under the name it will be saved with once an older 
   }));
   const editor: IEditor = Object.create(container.get(EDITOR), {
     versions: { value: versions },
+    comparison: { value: { version: 2, name: "Version 2", added: 0, removed: 0, moved: 0 } },
   });
   const starters = container.get(STARTER_WORLDS);
   const picker: ModelFilePicker = {
@@ -305,7 +306,10 @@ it("shows an unnamed version under the name it will be saved with once an older 
   );
   fireEvent.click(screen.getByRole("button", { name: "Open versions" }));
 
-  expect(screen.getByLabelText("Save this layout as").getAttribute("placeholder")).toBe(
-    "Version 4",
-  );
+  expect({
+    placeholder: screen.getByLabelText("Save this layout as").getAttribute("placeholder"),
+    buttons: ["Compare with Version 3", "Stop comparing with Version 2"].map(
+      (name) => screen.getByRole("button", { name }).textContent,
+    ),
+  }).toEqual({ placeholder: "Version 4", buttons: ["Compare", "Stop comparing"] });
 });
