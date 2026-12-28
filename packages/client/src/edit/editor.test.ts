@@ -13344,6 +13344,19 @@ it("finds the overlap with a neighbour standing where a kiosk's custom chimney l
   });
 }, 240_000);
 
+it("keeps a held kiosk drawn where the pointer rests when its custom chimney merges", async () => {
+  const k = await gatedKiosk();
+  await chosen(k.editor, k.item);
+  k.backend.aim(k.placed.x + 800, k.placed.z);
+  k.editor.pointerMove(0, 0);
+  await vi.waitFor(() => expect(k.editor.snapshot().hover?.placement?.settled).toBe(true));
+  await k.merged();
+  await vi.waitFor(() => expect(k.backend.ghostInstances).toBe(3), { timeout: 60_000 });
+  await vi.waitFor(() => expect(k.editor.snapshot().hover?.placement?.settled).toBe(true));
+
+  expect(k.backend.ghost).toEqual({ x: k.placed.x + 800, z: k.placed.z, rot: 0 });
+}, 240_000);
+
 it("returns a kiosk's bundle-drawn set to a pick made while its merged connectors are still loading", async () => {
   const k = await gatedKiosk();
   const load = k.tables.load.bind(k.tables);
