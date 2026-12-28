@@ -19509,7 +19509,7 @@ function editedWorld(editor: IEditor) {
   };
 }
 
-it("says a plan file is already in the world it was saved from, says how else to place one that would overlap a different model, and names the two bundles only for unknown track or a model left without support", async () => {
+it("says a plan file is already in the world it was saved from, says how else to place one whose track was recoloured or that would overlap a different model, and names the two bundles only for unknown track or a model left without support", async () => {
   const saving = await startImportingEditor();
   const cottage = await importUserFile(
     saving.editor,
@@ -19526,6 +19526,7 @@ it("says a plan file is already in the world it was saved from, says how else to
   if (!saved) throw new Error(`the plan wasn't saved: ${saving.editor.snapshot().fileError}`);
   const before = { ...editedWorld(saving.editor), plans: plans.plans().length };
   const reopened = await saving.editor.openPlan({ name: saved.fileName, bytes: saved.bytes });
+  const error = saving.editor.snapshot().fileError;
   const after = { ...editedWorld(saving.editor), plans: plans.plans().length };
 
   const blocked = await startImportingEditor();
@@ -19544,6 +19545,15 @@ it("says a plan file is already in the world it was saved from, says how else to
     ...archive.value,
     manifest: { ...manifest, bundleVersion: "older-bundle" },
   };
+  const recolouredTrack = shards.map((shard) => ({
+    ...shard,
+    track: shard.track.map((record) => ({ ...record, color: DARK_GREY })),
+  }));
+  await saving.editor.openPlan({
+    name: saved.fileName,
+    bytes: repository.packPlanArchive({ ...archive.value, shards: recolouredTrack }),
+  });
+  const recoloured = saving.editor.snapshot().fileError;
   const unknownTrack = shards.map((shard) => ({
     ...shard,
     track: shard.track.map((record) => ({ ...record, ref: "ldraw:74746zz" })),
@@ -19566,11 +19576,13 @@ it("says a plan file is already in the world it was saved from, says how else to
   layers.setLocked(layers.activeLayer(), true);
   const onLockedLayer = await refusalOf(fromOlderBundle);
 
-  expect({ reopened, error: saving.editor.snapshot().fileError, after }).toEqual({
+  expect({ reopened, error, after, recoloured }).toEqual({
     reopened: false,
     error:
       "opening the plan failed: everything Plan 1 places is already placed in this world, at the same places, so opening it would place it twice. Open it in an empty world",
     after: before,
+    recoloured:
+      "Open the plan file: World-1.plan-1.brrplan.zip: my-cottage: overlaps another my-cottage · open the file in a new world or use File > Add a world or plan file to this world to place it elsewhere",
   });
   expect(before.poses.length + before.track.length).toBeGreaterThan(1);
   const bundles = String.raw`\(saved with bundle older-bundle; this app has bundle .+\)$`;
