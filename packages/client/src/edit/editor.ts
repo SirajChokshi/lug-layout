@@ -19654,7 +19654,7 @@ export class Editor implements IEditor, IEditedWorld {
       ray: Float64Array.from(this.ray),
       hitX: this.hitX,
       hitZ: this.hitZ,
-      reachLdu: this.assistLdu,
+      reachLdu: this.replayReachLdu ?? this.assistReachLdu(),
       eventTimeMs,
     };
     picked.input = this.saveActionInput();

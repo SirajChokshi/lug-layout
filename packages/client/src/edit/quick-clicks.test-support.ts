@@ -156,6 +156,10 @@ export class Builder {
     return item;
   }
 
+  dragIn(part: number, x: number, z: number): void {
+    this.dragOut(part)([x, z]);
+  }
+
   dragOut(part: number): (to?: readonly [number, number]) => void {
     const drag = this.container.get(PALETTE_DRAG);
     drag.start(this.item(part));
