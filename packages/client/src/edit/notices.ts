@@ -30,6 +30,7 @@ const CAUTIONS: ReadonlySet<string> = new Set([
   REASON.nothingSnaps,
   REASON.connectorsUnreadHere,
   REASON.vehicleWontRun,
+  REASON.planOverPlan,
 ]);
 const FAILURES: ReadonlySet<string> = new Set([
   REASON.failed,

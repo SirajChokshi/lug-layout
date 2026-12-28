@@ -76,7 +76,6 @@ import {
   type ContributorRecordV2,
   type PlacementRecordV2,
   type PlanSheetsV2,
-  type SheetSetRecordV2,
   type SavedViewV1,
   type TrackRecordV2,
   type WorldArchive,
@@ -133,7 +132,7 @@ import type {
 } from "../credits/credits-view.ts";
 import type { IBomService } from "../bom/bom-service.ts";
 import { partDisplayTitle } from "../bom/part-labels.ts";
-import { eventDraft, type IEventDetails } from "../event/event-details.ts";
+import type { IEventDetails } from "../event/event-details.ts";
 import { builderOf } from "../bom/builders.ts";
 import { NO_PLANS, planRecord, planStateOf, withPlanState } from "../plan/plan-document.ts";
 import { followedPlanId, type IPlanService } from "../plan/plan-service.ts";
@@ -605,10 +604,11 @@ export interface StoredPlan {
   readonly plan: PlanRecordV2;
   readonly shards: ReadonlyArray<WorldShardV2>;
   readonly missing?: PlanMissingPieces;
+  readonly event?: EventRecordV2;
 }
 
 export type PlanOpening =
-  | { readonly kind: "opened" }
+  | { readonly kind: "opened"; readonly plan: Subject; readonly over: ReadonlyArray<Subject> }
   | { readonly kind: "present" }
   | { readonly kind: "overlaps" | "blocked"; readonly reason: string }
   | { readonly kind: "refused"; readonly issues: ReadonlyArray<Issue> };
@@ -1868,7 +1868,7 @@ export class WorldSession implements IWorldSession {
     @inject(PLAN_SHEET_SERVICE) private readonly sheets: IPlanSheetService,
     @inject(BOM_SERVICE) private readonly boms: IBomService,
     @inject(EVENT_DETAILS)
-    private readonly events: Pick<IEventDetails, "event" | "restore" | "edit">,
+    private readonly events: Pick<IEventDetails, "event" | "restore">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table" | "reset">,
     @inject(PERSISTENT_STORAGE) private readonly storage: PersistentStorage | null,
     @inject(PERSISTENCE_REQUESTS)
@@ -6074,6 +6074,29 @@ export class WorldSession implements IWorldSession {
     };
   }
 
+  private reportPlanOver(
+    plan: Subject,
+    over: ReadonlyArray<Subject>,
+    placesParts: boolean,
+    unstored: Reason | null,
+  ): void {
+    this.reportDone(
+      FILE_ACTIONS["opening the plan"],
+      quotedName(plan.name ?? plan.id),
+      [{ kind: "extension", code: CHANGE.opened, subjects: [plan] }],
+      [
+        {
+          code: REASON.planOverPlan,
+          subjects: [...over],
+          ...(placesParts && {
+            remedies: [{ code: REMEDY.undoAndAddToThisWorld, subjects: [] }],
+          }),
+        },
+        ...(unstored === null ? [] : [unstored]),
+      ],
+    );
+  }
+
   openPlan(file: ModelFileInput): Promise<boolean> {
     return this.fileAction(
       "opening the plan",
@@ -6082,7 +6105,11 @@ export class WorldSession implements IWorldSession {
         if (!archive.ok) throw issuesError(archive.issues);
         const { manifest, imports } = archive.value;
         const shards = archive.value.shards.map(worldShardOfPlan);
-        await this.placeCarried(
+        const placesParts = shards.some(
+          ({ placements, track }) => placements.length + track.length > 0,
+        );
+        let reportStoring = (unstored: Reason | null): void => this.reportUnstored(unstored);
+        const unstored = await this.placeThenStore(
           manifest.bundleVersion,
           shards,
           imports,
@@ -6092,10 +6119,15 @@ export class WorldSession implements IWorldSession {
               plan: manifest.plan,
               shards,
               ...(manifest.missing ? { missing: manifest.missing } : {}),
+              ...(manifest.event ? { event: manifest.event } : {}),
             });
             switch (opening.kind) {
               case "opened":
-                this.adoptPlanFile(manifest.event ?? null, manifest.sheets ?? []);
+                if (manifest.sheets) this.sheetSets.restore(opening.plan.id, manifest.sheets);
+                if (opening.over.length > 0) {
+                  reportStoring = (failed) =>
+                    this.reportPlanOver(opening.plan, opening.over, placesParts, failed);
+                }
                 return [];
               case "refused":
                 return opening.issues.map((issue) =>
@@ -6116,6 +6148,7 @@ export class WorldSession implements IWorldSession {
             }
           },
         );
+        reportStoring(unstored);
       }),
       true,
     );
@@ -6362,15 +6395,6 @@ export class WorldSession implements IWorldSession {
     }
   }
 
-  private adoptPlanFile(
-    event: EventRecordV2 | null,
-    sheets: ReadonlyArray<SheetSetRecordV2>,
-  ): void {
-    const planId = this.plans.activePlanId;
-    if (planId !== null && sheets.length > 0) this.sheetSets.restore(planId, sheets);
-    if (event !== null && this.events.event() === null) this.events.edit(eventDraft(event));
-  }
-
   private whileReading<T>(file: string, work: () => Promise<T>): () => Promise<T> {
     return async () => {
       this.update({ openingFile: { file, model: null } });
@@ -6383,13 +6407,23 @@ export class WorldSession implements IWorldSession {
   }
 
   private async placeCarried(
+    ...carried: Parameters<WorldSession["placeThenStore"]>
+  ): Promise<void> {
+    this.reportUnstored(await this.placeThenStore(...carried));
+  }
+
+  private reportUnstored(unstored: Reason | null): void {
+    if (unstored !== null) reportRefused(this.outcomes, SAVE, unstored, "document");
+  }
+
+  private async placeThenStore(
     bundleVersion: string,
     shards: ReadonlyArray<WorldShardV2>,
     imports: ReadonlyArray<ImportedFile>,
     opened: string,
     place: () => Promise<ReadonlyArray<Issue>>,
     settledEach?: (sha256: string, refusal: string | null) => void,
-  ): Promise<void> {
+  ): Promise<Reason | null> {
     if (this.state.readOnly) throw new Error(this.readOnlyRefusal());
     const carried = this.carriedFiles(imports);
     const issues = await this.savingMeanwhile(async () => {
@@ -6406,7 +6440,7 @@ export class WorldSession implements IWorldSession {
           : ` (saved with bundle ${bundleVersion}; this app has bundle ${this.bundleVersion})`;
       throw new Error(`${issueText(issues)}${pinned}`);
     }
-    await this.storeOpenedImports(
+    return this.storeOpenedImports(
       settledEach ? imports.filter((file) => this.importedFiles.has(file.sha256)) : imports,
       opened,
     );
@@ -6415,10 +6449,11 @@ export class WorldSession implements IWorldSession {
   private async storeOpenedImports(
     imports: ReadonlyArray<ImportedFile>,
     opened: string,
-  ): Promise<void> {
-    if (this.state.storageError !== null) return;
+  ): Promise<Reason | null> {
+    if (this.state.storageError !== null) return null;
     try {
       await this.storeModelFiles(imports.map((file) => this.libraryImport(file)));
+      return null;
     } catch (error) {
       const unstored: Reason = {
         code: REASON.importsNotStored,
@@ -6430,7 +6465,7 @@ export class WorldSession implements IWorldSession {
       this.update({ fileError });
       this.warnWhileOpen(fileError);
       for (const { sha256 } of imports) this.refusedStorage.add(sha256);
-      reportRefused(this.outcomes, SAVE, unstored, "document");
+      return unstored;
     }
   }
 
