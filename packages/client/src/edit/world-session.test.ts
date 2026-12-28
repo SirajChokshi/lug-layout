@@ -7010,6 +7010,136 @@ describe("two tabs taking turns editing one world", () => {
     });
   }, 30_000);
 
+  it.each([
+    { shed: "this app can't place any more", places: true, stored: true },
+    { shed: "whose file isn't stored here", places: true, stored: false },
+    { shed: "whose file can't be read", places: true, stored: true, read: false },
+    { shed: "it only keeps, whose file can't be read", places: false, stored: true, read: false },
+  ])(
+    "follows each save of a world with a user's shed $shed, moves editing to the following tab and back, and keeps the shed in the world",
+    async ({ places, stored, read = true }) => {
+      vi.stubGlobal("navigator", { locks: new OriginLocks() });
+      const origin = new IDBFactory();
+      const shed = await customModel("my-shed.ldr", 4);
+      const storage = (repository: IWorldRepository) => {
+        if (!read) {
+          const failure = new Error("Failed to read large IndexedDB value");
+          vi.spyOn(repository, "importedFile").mockRejectedValue(failure);
+        }
+        return repository;
+      };
+      const tab = () => {
+        const edited = new ModelYard();
+        edited.outcome = { kind: "refused", reason: "it can't be read" };
+        return sessionOnIndexedDb({ origin, storage, edited });
+      };
+      const first = await tab();
+      if (stored) await first.repository.putImportedFiles([{ ...shed, number: 1 }]);
+      const { layers: _layers, contributors: _contributors, event: _event, ...header } = SHOW;
+      const { id } = await first.repository.create(
+        { ...header, ...DEFAULT_WORLD_DOCUMENT, models: [shed.sha256] },
+        worldShards(places ? [{ ...PLATE, ref: importRef(shed.sha256) }] : [], []),
+        [],
+      );
+      expect(await first.session.openWorld(id)).toBe(true);
+      const second = await tab();
+      const outcomes = second.container.get(OUTCOMES);
+      const opened = second.session.view().world;
+      const reportedOpening = outcomes.latest()?.serial;
+      const editAndSave = async ({ session, edited }: typeof first, column: number) => {
+        session.placementsEdited(edited.place(column));
+        await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+        const world = await first.repository.read(id);
+        if (!world.ok) throw new Error("the world isn't stored");
+        return world.value.manifest;
+      };
+
+      const saved = await editAndSave(first, 100);
+      await vi.waitFor(() =>
+        expect(second.session.view().world?.placements).toBe(saved.placements),
+      );
+      const reportedFollowing = outcomes.latest()?.serial;
+      const taken = await second.session.takeEditing();
+      const afterTake = [first.session.view().readOnly, second.session.view().readOnly];
+      const savedBySecond = await editAndSave(second, 200);
+      const back = await first.session.takeEditing();
+
+      expect(opened?.id).toBe(id);
+      expect(saved.placements).not.toBe(opened?.placements);
+      expect({
+        reportedAgain: reportedFollowing !== reportedOpening,
+        taken,
+        afterTake,
+        models: savedBySecond.models,
+        back,
+        readOnly: [first.session.view().readOnly, second.session.view().readOnly],
+        shown: first.session.view().world?.placements,
+      }).toEqual({
+        reportedAgain: false,
+        taken: true,
+        afterTake: [true, false],
+        models: [shed.sha256],
+        back: true,
+        readOnly: [false, true],
+        shown: savedBySecond.placements,
+      });
+      first.session.dispose();
+      second.session.dispose();
+    },
+    30_000,
+  );
+
+  it.each<[string, (tab: { edited: ModelYard; repository: IWorldRepository }) => void, string]>([
+    [
+      "import breaks off",
+      ({ edited }) => {
+        edited.reached = () => Promise.reject(new Error("the part library can't be reached"));
+      },
+      `Some models "Show" keeps but doesn't place couldn't be added to Your models: my-shed.ldr: the part library can't be reached.`,
+    ],
+    [
+      "file can't be read",
+      ({ repository }) => {
+        vi.spyOn(repository, "importedFile").mockRejectedValue(new Error("the disk failed"));
+      },
+      `"Show" keeps 1 model it doesn't place that Your models opened without: the file of imported model`,
+    ],
+  ])(
+    "still says which model it couldn't list after following a save of a world that keeps a user's shed without placing it, when the shed's %s in the following tab",
+    async (_cause, fail, warning) => {
+      vi.stubGlobal("navigator", { locks: new OriginLocks() });
+      const origin = new IDBFactory();
+      const shed = await customModel("my-shed.ldr", 4);
+      const first = await sessionOnIndexedDb({ origin, edited: new ModelYard() });
+      await first.repository.putImportedFiles([{ ...shed, number: 1 }]);
+      const { layers: _layers, contributors: _contributors, event: _event, ...header } = SHOW;
+      const { id } = await first.repository.create(
+        { ...header, ...DEFAULT_WORLD_DOCUMENT, models: [shed.sha256] },
+        [],
+        [],
+      );
+      expect(await first.session.openWorld(id)).toBe(true);
+      const edited = new ModelYard();
+      const storage = (repository: IWorldRepository) => {
+        fail({ edited, repository });
+        return repository;
+      };
+      const second = await sessionOnIndexedDb({ origin, edited, storage });
+      const warnings = () => second.session.view().storageWarnings;
+      await vi.waitFor(() => expect(warnings()).toHaveLength(1));
+      const opened = warnings();
+
+      first.session.placementsEdited(first.edited.place(100));
+      await vi.waitFor(() => expect(second.session.view().world?.placements).toBe(1));
+
+      expect({ opened, followed: warnings() }).toEqual({
+        opened: [expect.stringContaining(warning)],
+        followed: opened,
+      });
+    },
+    30_000,
+  );
+
   it("gives editing to the following tab when the tab that had it lets the world go", async () => {
     vi.stubGlobal("navigator", { locks: new OriginLocks() });
     const origin = new IDBFactory();

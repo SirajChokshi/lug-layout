@@ -4075,17 +4075,6 @@ export class WorldSession implements IWorldSession {
       missingUnderlay = unshownUnderlayText(manifest.name, error);
       return null;
     });
-    if (opening === "reloaded") {
-      const kept = new Set<string>();
-      await this.ensureImports(contents, fileOf, kept);
-      await this.loadShards(id, stored.value, contents, started, opening, held, underlay);
-      if (missingUnderlay !== null) this.warnWhileOpen(missingUnderlay);
-      this.keptModels = kept;
-      void this.warnOfUnreadConnectors(kept);
-      this.readSinceListed = { id };
-      await this.restoreUndoHistory(id);
-      return;
-    }
     const kept = new Set<string>(contents.models);
     const placed = { shards: contents.shards, consists: contents.consists };
     const placedImports = referencedImports(placed.shards, placed.consists);
@@ -4102,13 +4091,33 @@ export class WorldSession implements IWorldSession {
       }
     };
     const failed: string[] = [];
+    const unreadKept: string[] = [];
     const readable = (sha256: string): Promise<StoredImport | undefined> =>
       fileOf(sha256).catch((error: unknown) => {
         const message = unreadModelText(sha256, error);
         unread.set(sha256, `${message} (tried again the next time it opens)`);
-        if (placedImports.has(sha256)) failed.push(message);
+        (placedImports.has(sha256) ? failed : unreadKept).push(message);
         return undefined;
       });
+    if (opening === "reloaded") {
+      const unlisted: string[] = [];
+      const settleReread = (sha256: string, refusal: string | null): void => {
+        if (placedImports.has(sha256)) settle(sha256, refusal);
+        else if (refusal !== null) unlisted.push(refusal);
+      };
+      await this.ensureImports(contents, readable, kept, settleReread, NO_SOURCES, failed);
+      for (const sha256 of contents.models) if (unread.has(sha256)) kept.add(sha256);
+      await this.loadShards(id, stored.value, contents, started, opening, held, underlay);
+      if (missingUnderlay !== null) this.warnWhileOpen(missingUnderlay);
+      this.keptModels = kept;
+      this.reportSkippedModels(manifest.name, opened.refusals, failed);
+      if (unreadKept.length > 0) this.warnWhileOpen(unreadLibraryText(manifest.name, unreadKept));
+      if (unlisted.length > 0) this.warnWhileOpen(unlistedModelsText(manifest.name, unlisted));
+      void this.warnOfUnreadConnectors(kept);
+      this.readSinceListed = { id };
+      await this.restoreUndoHistory(id);
+      return;
+    }
     const listedAlready = contents.models.filter((sha256) => this.importedFiles.has(sha256));
     const importing = this.ensureImports(
       { ...placed, models: listedAlready },
@@ -4287,6 +4296,7 @@ export class WorldSession implements IWorldSession {
           kind === "refused" ? `the imported file ${file.name} can't be placed any more` : null,
         (error: unknown) => {
           if (failed === null) throw error;
+          if (!forPlacement) return errorText(error);
           failed.push(errorText(error));
           return `${errorText(error)} (tried again the next time it opens)`;
         },
