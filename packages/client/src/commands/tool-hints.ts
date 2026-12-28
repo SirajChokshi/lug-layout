@@ -251,11 +251,8 @@ function ridersText(riders: number | undefined): string {
   return riders === undefined ? "" : `, +${riders} on it`;
 }
 
-function gestureView(
-  drag: GestureView,
-  tone: PlacementTone | undefined,
-  cursor: string | null,
-): HintView {
+function gestureView(drag: GestureView, snapshot: EditorSnapshot): HintView {
+  const tone = placementFeedback(snapshot)?.tone;
   switch (drag.kind) {
     case "box":
       return {
@@ -284,6 +281,8 @@ function gestureView(
         ],
       };
     case "paste": {
+      const title = `Pasting ${tallyText(drag)}`;
+      const cursor = cursorText(snapshot);
       const found = drag.refusal ?? pasteDetail(drag.trackJoins, drag.plan, drag.mixedRails);
       const drop = drag.waiting
         ? "drop when ready"
@@ -294,8 +293,9 @@ function gestureView(
             : "drop here";
       return {
         tone: hintTone(tone, drag.mixedRails?.mixedSystems ? "caution" : "place"),
-        title: `Pasting ${tallyText(drag)}`,
+        title,
         detail: [cursor, found].filter((part) => part !== null).join(" · ") || null,
+        ...pasteSpeech(snapshot, drag, title, found),
         hints: [
           ...(cursor === null
             ? [gesture("Click", drop)]
@@ -1259,6 +1259,33 @@ function spokenAtCursor(snapshot: EditorSnapshot, shown: HintView): HintView {
   return { ...shown, speech: { verdict: cursor, turn } };
 }
 
+function pasteSpeech(
+  snapshot: EditorSnapshot,
+  { aim, placement, refusal }: Extract<GestureView, { readonly dx: number }>,
+  title: string,
+  found: string | null,
+): Partial<PlaceSpeechView> {
+  const feedback = placementFeedback(snapshot);
+  const cursor = snapshot.keyboardCursor;
+  if (cursor === null) return {};
+  if (feedback === null) return { busy: true, speech: { verdict: null, turn: title } };
+  const judged = aim !== undefined && aim.x === cursor.x && aim.z === cursor.z;
+  const heading = `${MODE_NAMES[feedback.mode]}, ${(aim?.rot ?? 0) * DEGREES_PER_QUARTER_TURN}°`;
+  const busy = !judged || feedback.tone === "pending" || feedback.tone === "waiting";
+  const verdict =
+    placement === null && found !== null
+      ? `${heading}. ${refusal === null ? "" : "Refused: "}${found}`
+      : verdictSpeech(feedback, heading);
+  const turn = feedback.lines.find((placementLine) => !unturned(placementLine));
+  return {
+    busy,
+    speech: {
+      verdict: withCursor(snapshot, busy ? null : verdict),
+      turn: turn ? `${title}. ${lineText(turn)}` : title,
+    },
+  };
+}
+
 function placeView(snapshot: EditorSnapshot, name: string): HintView {
   const feedback = placementFeedback(snapshot);
   const hints = placeHints(snapshot, feedback);
@@ -1513,10 +1540,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode, viewMode: ViewMode
       return snapshot.noteTool ? noteView(snapshot.noteTool) : NOTE_TOOL_STARTING;
     case "select": {
       const { selection } = snapshot;
-      if (snapshot.gesture) {
-        const tone = placementFeedback(snapshot)?.tone;
-        return gestureView(snapshot.gesture, tone, cursorText(snapshot));
-      }
+      if (snapshot.gesture) return gestureView(snapshot.gesture, snapshot);
       const primary = selection?.primary;
       if (primary?.kind === "child") {
         return {

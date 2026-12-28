@@ -1138,6 +1138,7 @@ export type GestureView =
       readonly kind: "move" | "paste";
       readonly dx: number;
       readonly dz: number;
+      readonly aim?: LatticeCell & { readonly rot: number };
       readonly refusal: string | null;
       readonly cause: Reason | null;
       readonly opensJoins: number;
@@ -1899,7 +1900,7 @@ export interface IEditor extends IBomSource, ISheetDownloadSource, IWorldFiles {
   copySelection(): void;
   dismissSelectionNotes(): void;
   placeMoreLikeSelection(eventTimeMs: number): void;
-  pasteClipboard(aimOffLayout?: () => void): void;
+  pasteClipboard(aimPaste?: () => void): void;
   afterWaitingPaste(run: () => void, drops: boolean): boolean;
   groupSelection(eventTimeMs: number): void;
   ungroupSelection(eventTimeMs: number): void;
@@ -28535,7 +28536,7 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  pasteClipboard(aimOffLayout?: () => void): void {
+  pasteClipboard(aimPaste?: () => void): void {
     if (this.copied) this.forgetPick();
     this.settleEdit(() => {
       const copied = this.copied;
@@ -28543,8 +28544,11 @@ export class Editor implements IEditor, IEditedWorld {
       const hold = (): void => {
         if (this.gesture !== null) return;
         this.holdCopied(copied, null);
-        const aimed = this.liveActionInput?.hovering ?? this.hovering;
-        if (this.gesture !== null && !aimed) aimOffLayout?.();
+        const live = this.liveActionInput;
+        const aimed = live?.hovering ?? this.hovering;
+        const cursor = this.state.keyboardCursor;
+        const aims = cursor === null ? !aimed : live === null || live.keyboardCursor === cursor;
+        if (this.gesture !== null && aims) aimPaste?.();
       };
       if (this.clickQueued()) {
         const input = this.replayingInput ?? this.saveActionInput();
@@ -31141,6 +31145,9 @@ export class Editor implements IEditor, IEditedWorld {
       ...(carried > 0 && { riders: carried }),
       trains: held.trains.length + held.copiedTrains.length,
       ...this.heldShift(held, placement, cursor),
+      ...(held.kind === "paste" &&
+        placement !== null &&
+        this.heldJudged() && { aim: { x: this.hoverX, z: this.hoverZ, rot: held.frame.rot } }),
       refusal: placement?.refusal?.reason ?? null,
       cause: placement?.refusal?.cause ?? null,
       opensJoins: placement === null ? 0 : this.opensJoins(held, placement),
@@ -31155,6 +31162,11 @@ export class Editor implements IEditor, IEditedWorld {
       leaves: placement === null ? NO_LEFT_JOINS : this.leftJoins(held, placement),
       plan: placement === null ? NO_HELD_PLAN_HINTS : this.groupPlanHints(held, placement),
     };
+  }
+
+  private heldJudged(): boolean {
+    if (this.deferredHover || this.deferredWork.has("aim")) return false;
+    return this.queried === null || !this.query.unpublished;
   }
 
   private groupPlacementView(
