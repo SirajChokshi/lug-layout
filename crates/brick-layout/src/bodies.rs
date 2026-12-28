@@ -8,6 +8,8 @@ use crate::check::PluginMate;
 use crate::mate_zones::{MateRow, MateZones, PosedParts};
 use crate::part_columns::{column_boxes, PartBox};
 use crate::slanted::{slanted_mates, SeatPose, SlantedConnector};
+use crate::slanted_solids::world_matrix;
+use crate::solid_contact::JointSpan;
 use crate::stud_clearance::{clear_or_mated, BodyConnectors, PosedStuds, StudError, StudSolids};
 use crate::stud_lattice::MateClassTable;
 use crate::technic_fit::{TechnicError, TechnicSet, BOX_INTS};
@@ -197,8 +199,85 @@ pub struct BodyWorld {
     grids: FxHashMap<u64, Option<Rc<CellGrid>>>,
     sequence: u64,
     slanted: FxHashMap<u64, SlantedBody>,
-    slanted_parts: FxHashMap<u64, Rc<Vec<crate::slanted_solids::SlantedPart>>>,
+    slanted_parts: PartShapes,
     solids: Option<Rc<std::cell::RefCell<crate::solid_contact::SolidTable>>>,
+    shapes: ShapeRequests,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WantedShape {
+    pub body: u64,
+    pub instance: i32,
+}
+
+#[derive(Default)]
+struct ShapeRequests {
+    asked: FxHashSet<WantedShape>,
+    wanted: Vec<WantedShape>,
+    revision: u32,
+}
+
+type PartShapes = FxHashMap<u64, Rc<Vec<crate::slanted_solids::SlantedPart>>>;
+
+struct JoinedShapes<'a> {
+    solids: Option<&'a Rc<std::cell::RefCell<crate::solid_contact::SolidTable>>>,
+    parts: &'a PartShapes,
+    held: HeldBody,
+    requests: &'a mut ShapeRequests,
+}
+
+impl JoinedShapes<'_> {
+    fn part(&mut self, body: u64, instance: i32) -> Option<crate::slanted_solids::SlantedPart> {
+        let at = usize::try_from(instance).ok()?;
+        let part = self.parts.get(&body).and_then(|parts| parts.get(at));
+        let ready = part.filter(|part| {
+            self.solids
+                .is_some_and(|solids| solids.borrow().holds(part.part as usize))
+        });
+        let wanted = WantedShape { body, instance };
+        if ready.is_none() && self.requests.asked.insert(wanted) {
+            self.requests.wanted.push(wanted);
+        }
+        ready.copied()
+    }
+
+    fn excuses(
+        &mut self,
+        zones: &mut MateZones,
+        [cell_x, cell_z]: [i32; 2],
+        pair: &PartPair,
+        own: PosedParts<'_>,
+        other: &Placed,
+    ) -> bool {
+        let (owner, mine, theirs) = (pair.owner, pair.held_instance, pair.placed_instance);
+        (zones.engages(owner, cell_x, cell_z)
+            && zones.excused(
+                owner,
+                mine,
+                theirs,
+                &region_of(cell_x, cell_z, pair),
+                own,
+                other.body.parts(other.pose),
+            ))
+            || zones.clear_outside_joints(owner, mine, theirs, |joints| {
+                self.clear(pair, other, joints)
+            })
+    }
+
+    fn clear(&mut self, pair: &PartPair, other: &Placed, joints: &[JointSpan]) -> bool {
+        let own = self.part(self.held.body, pair.held_instance);
+        let theirs = self.part(other.key, pair.placed_instance);
+        let (Some(own), Some(theirs), Some(solids)) = (own, theirs, self.solids) else {
+            return false;
+        };
+        solids.borrow_mut().cross_outside(
+            own.part as usize,
+            &world_matrix(self.held.pose, &own),
+            theirs.part as usize,
+            &world_matrix(other.pose, &theirs),
+            joints,
+        ) == Some(false)
+    }
 }
 
 struct SlantedBody {
@@ -258,6 +337,8 @@ impl BodyWorld {
         self.bodies.remove(&key);
         self.slanted.remove(&key);
         self.slanted_parts.remove(&key);
+        self.shapes.asked.retain(|wanted| wanted.body != key);
+        self.shapes.wanted.retain(|wanted| wanted.body != key);
         self.reach.unload(key);
     }
 
@@ -302,6 +383,7 @@ impl BodyWorld {
     ) -> Result<(), BodyError> {
         self.body(key)?;
         self.slanted_parts.insert(key, Rc::new(parts));
+        self.shapes.revision = self.shapes.revision.wrapping_add(1);
         Ok(())
     }
 
@@ -310,6 +392,14 @@ impl BodyWorld {
         solids: Rc<std::cell::RefCell<crate::solid_contact::SolidTable>>,
     ) {
         self.solids = Some(solids);
+    }
+
+    pub fn shapes_revision(&self) -> u32 {
+        self.shapes.revision
+    }
+
+    pub fn drain_wanted_shapes(&mut self) -> std::vec::Drain<'_, WantedShape> {
+        self.shapes.wanted.drain(..)
     }
 
     pub fn slanted_mates(
@@ -846,6 +936,12 @@ impl BodyWorld {
         ))
     }
 
+    pub fn placed_part_box(&self, owner: i32, instance: i32) -> Option<[f64; BOX_INTS]> {
+        self.placed
+            .get(&owner)
+            .map(|other| other.body.parts(other.pose).posed_box(instance))
+    }
+
     pub fn collect_zones(
         &mut self,
         held: HeldBody,
@@ -936,7 +1032,7 @@ impl BodyWorld {
             return Ok(uncovered);
         }
         for k in 0..self.exemptions.deferred.len() {
-            if let Some(held_cell) = self.deferred_blocks(&body, held.pose, k, out)? {
+            if let Some(held_cell) = self.deferred_blocks(&body, held, k, out)? {
                 return Ok(held_cell);
             }
         }
@@ -946,7 +1042,7 @@ impl BodyWorld {
     fn deferred_blocks(
         &mut self,
         body: &Body,
-        pose: VolumePose,
+        held: HeldBody,
         k: usize,
         out: &mut OverlapHit,
     ) -> Result<Option<i32>, BodyError> {
@@ -959,8 +1055,13 @@ impl BodyWorld {
         let Some(other) = self.placed.get(&deferred.owner) else {
             return Err(BodyError::Unplaced(deferred.owner));
         };
-        let own = body.parts(pose);
-        let theirs = other.body.parts(other.pose);
+        let mut joined = JoinedShapes {
+            solids: self.solids.as_ref(),
+            parts: &self.slanted_parts,
+            held,
+            requests: &mut self.shapes,
+        };
+        let own = body.parts(held.pose);
         let (cell_x, cell_z) = (deferred.cell_x, deferred.cell_z);
         let zones = &mut self.zones;
         let found = self.volumes.index.first_unexcused(
@@ -968,16 +1069,7 @@ impl BodyWorld {
             &self.held,
             deferred.held_cell as usize,
             |owner| owner != deferred.owner,
-            |pair| {
-                zones.excused(
-                    pair.owner,
-                    pair.held_instance,
-                    pair.placed_instance,
-                    &region_of(cell_x, cell_z, pair),
-                    own,
-                    theirs,
-                )
-            },
+            |pair| joined.excuses(zones, [cell_x, cell_z], pair, own, other),
             out,
         );
         if !found {
@@ -1003,7 +1095,7 @@ impl BodyWorld {
         }
         let (cell_x, cell_z) = (hit.cell_x, hit.cell_z);
         if zoned && self.zones.covers(hit.owner, cell_x, cell_z) {
-            self.least_overlap_at(&body, held.pose, held_cell, hit);
+            self.least_overlap_at(&body, held, held_cell, hit);
             return Ok(());
         }
         let BodyWorld {
@@ -1036,7 +1128,7 @@ impl BodyWorld {
     fn least_overlap_at(
         &mut self,
         body: &Body,
-        pose: VolumePose,
+        held: HeldBody,
         held_cell: usize,
         hit: &mut OverlapHit,
     ) {
@@ -1046,10 +1138,19 @@ impl BodyWorld {
             zones,
             exemptions,
             held: cells,
+            solids,
+            slanted_parts,
+            shapes,
             ..
         } = self;
+        let mut joined = JoinedShapes {
+            solids: solids.as_ref(),
+            parts: slanted_parts,
+            held,
+            requests: shapes,
+        };
         let order = Order(placed);
-        let own = body.parts(pose);
+        let own = body.parts(held.pose);
         let (cell_x, cell_z) = (hit.cell_x, hit.cell_z);
         let mut tested = None;
         loop {
@@ -1075,23 +1176,13 @@ impl BodyWorld {
             let Some(other) = placed.get(&owner) else {
                 return;
             };
-            let theirs = other.body.parts(other.pose);
             let mut rival = OverlapHit::default();
             let found = volumes.index.first_unexcused(
                 [cell_x, cell_z],
                 cells,
                 held_cell,
                 |candidate| candidate != owner,
-                |pair| {
-                    zones.excused(
-                        pair.owner,
-                        pair.held_instance,
-                        pair.placed_instance,
-                        &region_of(cell_x, cell_z, pair),
-                        own,
-                        theirs,
-                    )
-                },
+                |pair| joined.excuses(zones, [cell_x, cell_z], pair, own, other),
                 &mut rival,
             );
             if found {

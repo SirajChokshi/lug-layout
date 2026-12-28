@@ -6,7 +6,7 @@ use crate::bodies::{BodyError, BodyWorld, CellScan, HeldBody};
 use crate::bridge::Proposals;
 use crate::face::Gender;
 use crate::ids::{PartKey, PlacementId};
-use crate::mate_zones::{Engagement, MateRow, ANY_INSTANCE};
+use crate::mate_zones::{holds_the_line, Engagement, MateRow, ANY_INSTANCE};
 use crate::placed::Region;
 use crate::plugin::LayoutPlugins;
 use crate::pose::LatticePose;
@@ -16,6 +16,7 @@ use crate::solver::{
     ConnectionSolver, ConnectorFact, Facing, MateRun, Mates, SolverError, Votes, NO_INSTANCE,
 };
 use crate::sparse::PartnerFilter;
+use crate::stud_lattice::{MateClasses, StudMate};
 use crate::units::SIXTEENTHS_PER_LDU;
 use crate::volume::{OverlapHit, VolumePose, NO_OVERLAP};
 use crate::world::{Held, World, WorldError};
@@ -103,7 +104,7 @@ pub enum CheckOp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WalkExempt {
     Never,
-    AlongJoint,
+    Studded,
     Joined,
 }
 
@@ -151,7 +152,7 @@ pub struct Blockers<'a> {
 #[derive(Clone, Copy)]
 enum Exempt {
     Never,
-    AlongJoint,
+    Studded,
     Always,
     Mated { bridges: bool },
 }
@@ -285,6 +286,24 @@ fn engagement(fact: &ConnectorFact, spanned: &Spanned, shapes: &[SnapShape]) -> 
             .get(own as usize)
             .is_some_and(|shape| shape.sections().any(|section| section.code == BOX)),
     }
+}
+
+fn stud_engagement(
+    stud: &StudMate,
+    fact: &ConnectorFact,
+    classes: &MateClasses,
+    shapes: &[SnapShape],
+) -> Engagement {
+    let spanned = Spanned {
+        partner_shape: classes
+            .member(stud.partner_class)
+            .map_or(u32::MAX, |(shape, _)| shape),
+        offset: stud.offset,
+        axis: stud.axis.code(),
+        at: stud.at,
+        partner_at: stud.partner_at,
+    };
+    engagement(fact, &spanned, shapes)
 }
 
 fn spans_hit(hit: OverlapHit, engaged: &Engagement) -> bool {
@@ -439,8 +458,8 @@ impl Checker {
             CheckOp::Walk { exempt } => {
                 let exempt = match exempt {
                     WalkExempt::Never => Exempt::Never,
-                    WalkExempt::AlongJoint if self.slanted.is_empty() => Exempt::AlongJoint,
-                    WalkExempt::AlongJoint | WalkExempt::Joined => Exempt::Always,
+                    WalkExempt::Studded if self.slanted.is_empty() => Exempt::Studded,
+                    WalkExempt::Studded | WalkExempt::Joined => Exempt::Always,
                 };
                 checked.blocked = self.blocked(worlds, query, held, exempt, true, &mut votes)?;
             }
@@ -518,15 +537,13 @@ impl Checker {
         votes: &mut Option<u32>,
     ) -> Result<bool, CheckError> {
         let volumes = worlds.bodies.body_volumes(held.body)?;
-        if hinted && matches!(exempt, Exempt::Never | Exempt::AlongJoint) {
+        if hinted && matches!(exempt, Exempt::Never | Exempt::Studded) {
             if let Some(hit) =
                 worlds
                     .bodies
                     .first_hinted_overlap(volumes, held.pose, query.moving, &self.hints)?
             {
-                if matches!(exempt, Exempt::Never)
-                    || !Self::hit_lies_along_a_joint(worlds, query, hit)?
-                {
+                if matches!(exempt, Exempt::Never) || !Self::stud_joins_hit(worlds, query, hit)? {
                     return Ok(true);
                 }
             }
@@ -542,13 +559,13 @@ impl Checker {
             self.remember(overlapping);
             let zoned = match exempt {
                 Exempt::Never => false,
-                Exempt::AlongJoint if !Self::hit_lies_along_a_joint(worlds, query, self.hit)? => {
+                Exempt::Studded if !Self::stud_joins_hit(worlds, query, self.hit)? => {
                     return Ok(true);
                 }
                 Exempt::Always if hinted && !self.hit_pair_joins(worlds, query)? => {
                     return Ok(true);
                 }
-                Exempt::Always | Exempt::AlongJoint => self.zones(worlds, query, held)? > 0,
+                Exempt::Always | Exempt::Studded => self.zones(worlds, query, held)? > 0,
                 Exempt::Mated { bridges } if votes.is_some() => {
                     self.voted(worlds, query, bridges, votes)? > 0
                         && self.zones(worlds, query, held)? > 0
@@ -618,7 +635,7 @@ impl Checker {
         }) {
             return Ok(true);
         }
-        if Self::hit_lies_along_a_joint(worlds, query, hit)? {
+        if Self::stud_joins_hit(worlds, query, hit)? {
             return Ok(true);
         }
         self.gather(worlds.solver, query, Mates::NamingParts)?;
@@ -636,30 +653,23 @@ impl Checker {
         Ok(false)
     }
 
-    fn hit_lies_along_a_joint(
+    fn stud_joins_hit(
         worlds: &mut CheckWorlds<'_>,
         query: &CheckQuery<'_>,
         hit: OverlapHit,
     ) -> Result<bool, CheckError> {
         let shapes = worlds.shapes;
+        let theirs = worlds.bodies.placed_part_box(hit.owner, hit.instance);
         Ok(worlds.solver.studs_mate_with(
             query.solver_part,
             query.pose,
             hit.owner,
-            |stud, facts, classes| {
-                let Some(fact) = facts.get(stud.connector as usize) else {
-                    return false;
-                };
-                let spanned = Spanned {
-                    partner_shape: classes
-                        .member(stud.partner_class)
-                        .map_or(u32::MAX, |(shape, _)| shape),
-                    offset: stud.offset,
-                    axis: stud.axis.code(),
-                    at: stud.at,
-                    partner_at: stud.partner_at,
-                };
-                spans_hit(hit, &engagement(fact, &spanned, shapes))
+            |stud, fact, classes| spans_hit(hit, &stud_engagement(stud, fact, classes, shapes)),
+            |stud, fact, classes| {
+                fact.instance == hit.candidate_instance
+                    && theirs.as_ref().is_some_and(|theirs| {
+                        holds_the_line(theirs, &stud_engagement(stud, fact, classes, shapes))
+                    })
             },
         )?)
     }

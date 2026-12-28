@@ -387,6 +387,7 @@ struct MemoKey {
     solver: u32,
     part: PartKey,
     revision: u32,
+    shapes: u32,
     moving: Option<i32>,
 }
 
@@ -761,6 +762,7 @@ impl Walker {
                 solver: aim.solver,
                 part: aim.solver_part,
                 revision: aim.revision,
+                shapes: worlds.bodies.shapes_revision(),
                 moving: aim.moving,
             },
             worlds.bodies.withheld(),
@@ -1119,7 +1121,7 @@ impl Walker {
                     exempt: if proposed {
                         WalkExempt::Joined
                     } else if dense > 0 {
-                        WalkExempt::AlongJoint
+                        WalkExempt::Studded
                     } else {
                         WalkExempt::Never
                     },

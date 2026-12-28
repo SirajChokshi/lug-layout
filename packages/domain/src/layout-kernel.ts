@@ -54,7 +54,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 166;
+export const LAYOUT_PROTOCOL = 167;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const COVER_LOAD_SEAMS = 10;
@@ -401,6 +401,7 @@ const PARTS_ONLY = 0xfffffffe;
 const READ_SLANTED = 0xffffffff;
 const SLANTED_SETTLE_FLOATS = 8;
 const SLANTED_CONNECTOR_FLOATS = 11;
+const WANTED_SHAPE_FLOATS = 2;
 const SLANTED_JOINT_FLOATS = 7;
 const NO_SLANTED_JOINTS = new Float64Array(0);
 const CLEAR = 0;
@@ -6030,10 +6031,6 @@ export class LayoutKernel {
     const at = this.slantedBodies.get(model);
     if (at === undefined) return;
     const parts = this.slantedParts.get(model);
-    if (this.slantedLoaded.has(model) && !this.slantedOpen.has(model)) {
-      if (parts !== undefined) this.slantedBody(at[0], at[1], parts, PARTS_ONLY);
-      return;
-    }
     const slanted = this.slantedOf(model);
     if (slanted === null) return;
     this.slantedLoaded.set(model, slanted.length);
@@ -6068,7 +6065,16 @@ export class LayoutKernel {
 
   holdSlantedParts(model: object, parts: Float64Array): void {
     this.slantedParts.set(model, parts);
-    if (this.mirrored !== null) this.loadSlanted(model);
+    const at = this.slantedBodies.get(model);
+    if (this.mirrored === null || at === undefined) return;
+    this.slantedBody(at[0], at[1], parts, PARTS_ONLY);
+  }
+
+  wantedShapes(world: number): Float64Array | null {
+    const count = this.volumes(this.exports.brr_layout_wanted_shapes(world));
+    if (count === 0) return null;
+    const length = count * WANTED_SHAPE_FLOATS;
+    return this.slantedFloats(length).subarray(0, length);
   }
 
   holdSlanted(model: object, raw: SlantedSource, slanted: boolean): void {

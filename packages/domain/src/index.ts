@@ -1087,6 +1087,7 @@ export {
   type EngineReply,
   type EditorAnswer,
   type SlantedOpening,
+  type WantedShape,
   type RoadCall,
   type LayoutAskOp,
   type LayoutEditOp,

@@ -85,7 +85,7 @@ impl BodyWorld {
             }
         }
         for k in 0..self.exemptions.deferred.len() {
-            while let Some(held_cell) = self.deferred_blocks(body, held.pose, k, &mut hit)? {
+            while let Some(held_cell) = self.deferred_blocks(body, held, k, &mut hit)? {
                 self.name_blocker(held, held_cell as usize, true, moving, &mut hit)?;
                 self.pass(hit, found);
             }

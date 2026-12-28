@@ -876,7 +876,8 @@ impl ConnectionSolver {
         part: PartKey,
         pose: LatticePose,
         partner: i32,
-        mut spans: impl FnMut(&StudMate, &[ConnectorFact], &MateClasses) -> bool,
+        group: impl Fn(&StudMate, &ConnectorFact, &MateClasses) -> bool,
+        member: impl Fn(&StudMate, &ConnectorFact, &MateClasses) -> bool,
     ) -> Result<bool, SolverError> {
         self.restore()?;
         let Self {
@@ -887,11 +888,17 @@ impl ConnectionSolver {
             ..
         } = self;
         let facts = facts.get(&part).map_or(&[][..], Vec::as_slice);
+        let fact_of = |stud: &StudMate| facts.get(stud.connector as usize);
         for family in families.iter() {
             if let Family::Studs(studs) = family {
-                if studs.mates_with(part, pose, partner, &mut scratch.probes, |mate| {
-                    spans(mate, facts, mates)
-                })? {
+                if studs.mates_with(
+                    part,
+                    pose,
+                    partner,
+                    &mut scratch.probes,
+                    |stud| fact_of(stud).is_some_and(|fact| group(stud, fact, mates)),
+                    |stud| fact_of(stud).is_some_and(|fact| member(stud, fact, mates)),
+                )? {
                     return Ok(true);
                 }
             }
