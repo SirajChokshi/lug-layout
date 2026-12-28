@@ -76,7 +76,7 @@ import type { NoFit } from "./smart-run.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 import { DEGREES_PER_SIXTEENTH, trackPieceSize } from "./track-piece-size.ts";
 import type { DragTargetView, PieceCount, RailMismatch, SmartSkip } from "./track-drag.ts";
-import { TRACK_REASON, TRACK_REMEDY, type TrackBlock as TrackReason } from "./track-reasons.ts";
+import { TRACK_REASON, TRACK_REMEDY } from "./track-reasons.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
 import { REASON, REMEDY } from "../outcomes/outcome-codes.ts";
 import type { LayerReason } from "../layers/layer-service.ts";
@@ -275,7 +275,7 @@ export interface TrackClickRefusal {
   readonly item: string;
   readonly x: number;
   readonly z: number;
-  readonly cause: TrackReason;
+  readonly cause: Reason;
   readonly subject: string | null;
 }
 
@@ -631,6 +631,10 @@ const VERDICT_JOINS = 1;
 const VERDICT_REFUSED = 2;
 const NO_LAID: ReadonlySet<number> = new Set();
 const replacedKindsOfView = new WeakMap<TrackPieceView, ReadonlyArray<PieceCount>>();
+
+export function blueprintShortfallOf(view: TrackPieceView): HeldShortfall | null {
+  return view.item.startsWith(TRACK_BLUEPRINT_PREFIX) ? view.shortfall : null;
+}
 
 export function replacedKindsOf(view: TrackPieceView): ReadonlyArray<PieceCount> | undefined {
   return replacedKindsOfView.get(view);

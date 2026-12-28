@@ -435,6 +435,7 @@ import { libraryPartFile } from "../catalog/library-part-placer.ts";
 import { assemblyTitle } from "../catalog/set-assemblies.ts";
 import type { ITrackPathSelection, TrackPathScope } from "./track-path-selection.ts";
 import {
+  blueprintShortfallOf,
   trackToolId,
   TRACK_BLUEPRINT_PREFIX,
   TRACK_PIECE_PREFIX,
@@ -566,7 +567,7 @@ import {
 } from "../outcomes/reason-text.ts";
 import { builderName } from "../outcomes/builder-name.ts";
 import { isLoosePart, type PartCount } from "../outcomes/count-nouns.ts";
-import { tallyText } from "../commands/tool-hints.ts";
+import { heldShortfallText, tallyText } from "../commands/tool-hints.ts";
 import type { LayerReason } from "../layers/layer-service.ts";
 import {
   colourSubject,
@@ -13550,10 +13551,18 @@ export class Editor implements IEditor, IEditedWorld {
     switch (placement.kind) {
       case "none":
         return;
-      case "refused":
-        this.refuseTrack(placement.refusal, LAY_TRACK);
+      case "refused": {
+        const { refusal } = placement;
+        const held = this.state.track?.held;
+        const shortfall =
+          held && refusal.cause.code === TRACK_REASON.crossesPiece ? heldShortfallText(held) : null;
+        this.refuseTrack(
+          shortfall === null ? refusal : { ...refusal, cause: explained(shortfall), subject: null },
+          LAY_TRACK,
+        );
         this.update(this.tracks.view());
         return;
+      }
       case "lay":
         this.commitLay(placement.lay, eventTimeMs, this.state.activeItem);
         this.tracks.settleLay(placement.lay);
@@ -21608,7 +21617,8 @@ export class Editor implements IEditor, IEditedWorld {
       const model = this.blockerModels.get(id);
       return model !== undefined && this.selectableModel(model);
     }
-    if (kind !== SUBJECT.trackPiece || this.state.track?.held?.shortfall) return false;
+    const held = this.state.track?.held;
+    if (kind !== SUBJECT.trackPiece || (held && blueprintShortfallOf(held))) return false;
     const piece = Number(id);
     return this.selectablePiece(piece) && this.railYard.standingOn(piece) === null;
   }
