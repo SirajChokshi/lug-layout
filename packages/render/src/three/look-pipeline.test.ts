@@ -58,10 +58,10 @@ function texelReadsOfTheEdgePass(look: LookSettings): Record<string, number> {
   return reads;
 }
 
-it("reads the depth and normal of a pixel and its four neighbours, the depth one pixel beyond each to pass over pinholes, the ids of the pixel and its four neighbours, and the edge colour, each once", () => {
+it("reads the depth and normal of a pixel, its four neighbours and the pixel beyond each, to pass over pinholes and thin out packed edges, the ids of the pixel and its four neighbours, and the edge colour, each once", () => {
   expect(texelReadsOfTheEdgePass(OUTLINES_AND_BEVEL)).toEqual({
     depth: 9,
-    normal: 5,
+    normal: 9,
     id: 5,
     edge: 1,
   });
