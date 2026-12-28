@@ -165,6 +165,7 @@ export interface PlayTrainView {
   readonly zLdu: number;
   readonly route: number;
   readonly routes: ReadonlyArray<PlayRouteView>;
+  readonly autopilot: PlayAutopilot;
   readonly active?: boolean;
   readonly uncoupleAfter?: ReadonlyArray<number>;
   readonly coupleWith?: number | null;
@@ -273,6 +274,10 @@ export function playing(status: PlayStatus): boolean {
   return status === "loading" || status === "running";
 }
 
+export function underWay(run: Pick<PlayTrainView, "targetLduPerS" | "autopilot">): boolean {
+  return run.targetLduPerS !== 0 || run.autopilot !== "off";
+}
+
 export function inPlay(status: PlayStatus): boolean {
   return status !== "idle";
 }
@@ -285,6 +290,11 @@ const MISSING_REASON: Readonly<Record<PlayMissing, ReasonCode>> = {
 const ROUTE_AUTOPILOT_RUNNING = 5;
 const ROUTE_AUTOPILOT_DWELLING = 6;
 const ROUTE_AUTOPILOT_TURNING = 8;
+const AUTOPILOTS: ReadonlyMap<number, PlayAutopilot> = new Map([
+  [ROUTE_AUTOPILOT_RUNNING, "running"],
+  [ROUTE_AUTOPILOT_DWELLING, "dwelling"],
+  [ROUTE_AUTOPILOT_TURNING, "turning"],
+]);
 const STATION_PICK_RADIUS_LDU = 40;
 const STATION_DWELL_TICKS = 180;
 const STATION_SIDE_LDU = 20;
@@ -1028,11 +1038,17 @@ export class TrainPlay implements ITrainPlay {
   setAutopilot(on: boolean): void {
     const train = this.running[this.state.driven];
     if (this.state.status !== "running" || !train || this.state.derailSpeedLduPerS > 0) return;
-    void this.sim.command({ kind: "autopilot", train: this.state.driven, on }).then((accepted) => {
-      if (!accepted) return;
-      train.targetLduPerS = 0;
-      this.update({ autopilot: on ? "running" : "off", targetLduPerS: 0, notice: null });
-    });
+    if (!on) {
+      this.drive(0);
+      return;
+    }
+    void this.sim
+      .command({ kind: "autopilot", train: this.state.driven, on: true })
+      .then((accepted) => {
+        if (!accepted) return;
+        train.targetLduPerS = 0;
+        this.update({ autopilot: "running", targetLduPerS: 0, notice: null });
+      });
   }
 
   setMarkingStations(on: boolean): void {
@@ -1267,7 +1283,7 @@ export class TrainPlay implements ITrainPlay {
   toggleRun(): void {
     const train = this.running[this.state.driven];
     if (this.state.status !== "running" || !train) return;
-    this.drive(this.state.targetLduPerS !== 0 ? 0 : train.resumeLduPerS);
+    this.drive(underWay(this.state) ? 0 : train.resumeLduPerS);
   }
 
   throwSwitch(index: number): void {
@@ -1715,6 +1731,7 @@ export class TrainPlay implements ITrainPlay {
         zLdu: this.trainZ(data, layout, train),
         route: data[layout.trainRouteStart + t] ?? MANUAL_ROUTE,
         routes: train.routes,
+        autopilot: AUTOPILOTS.get(data[layout.routeStateStart + t] ?? 0) ?? "off",
         active: train.active !== false,
         uncoupleAfter: uncouplePoints(train),
         coupleWith: heldTrain(data[layout.trainCouplingStart + t]),
@@ -1727,19 +1744,10 @@ export class TrainPlay implements ITrainPlay {
       ? this.switchViews(states, data, layout)
       : this.state.switches;
     const driven = trains[this.state.driven];
-    const route = data[layout.routeStateStart + this.state.driven] ?? 0;
-    const autopilot: PlayAutopilot =
-      route === ROUTE_AUTOPILOT_RUNNING
-        ? "running"
-        : route === ROUTE_AUTOPILOT_DWELLING
-          ? "dwelling"
-          : route === ROUTE_AUTOPILOT_TURNING
-            ? "turning"
-            : "off";
     const previousLock = this.lockNotice;
     this.lockNotice = switches[this.refusedSwitch]?.lock?.notice ?? null;
     this.update({
-      autopilot,
+      autopilot: driven?.autopilot ?? "off",
       ...(this.state.notice === previousLock && this.lockNotice !== previousLock
         ? { notice: this.lockNotice }
         : {}),
