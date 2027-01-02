@@ -1,3 +1,4 @@
+import { ASSET_FETCHER } from "@brr/catalog";
 import { STUD_LDU } from "@brr/math";
 import { LevelCrossings } from "@brr/domain";
 import type { ISceneBackend } from "@brr/render";
@@ -20,6 +21,7 @@ import {
   LAYOUT_LINK,
   LAYOUT_WORKER,
   OUTCOMES,
+  PLACEABLE_CATALOG,
   PLAN_SERVICE,
   SIM_WORKER_FACTORY,
   TRACK_WORLD,
@@ -930,13 +932,18 @@ const PLATFORMS = [
 ];
 const INTO_TUNNEL = "10014-1 Caboose would run into my-low-tunnel.ldr";
 
-async function heldTrainBeside(name: string, model: ReadonlyArray<string>): Promise<Started> {
+async function heldTrainBeside(
+  name: string,
+  model: ReadonlyArray<string>,
+  beforeWagon: (started: Started) => void = () => undefined,
+): Promise<Started> {
   const started = await editorAnsweredByMessage();
   const { editor, backend } = started;
   await layStraights(started);
   const placed = await importUsersBricks(editor, name, model);
   await placeAt(editor, backend, placed, 0, 0);
   await answered(editor);
+  beforeWagon(started);
   await placeAt(editor, backend, WAGON, -640, 0);
   await answered(editor);
   editor.chooseItem(null);
@@ -978,27 +985,71 @@ it.each([
     model: LOW_TUNNEL,
     at: -640,
     refusal: `Can't move it there. ${INTO_TUNNEL}`,
+    shapes: "loaded",
+    before: "the engine answers",
   },
-  { name: "my-platforms.ldr", model: PLATFORMS, at: -80, refusal: null },
+  {
+    name: "my-platforms.ldr",
+    model: PLATFORMS,
+    at: -80,
+    refusal: null,
+    shapes: "loaded",
+    before: "the engine answers",
+  },
+  {
+    name: "my-platforms.ldr",
+    model: PLATFORMS,
+    at: -80,
+    refusal: null,
+    shapes: "loading",
+    before: "its part shapes load",
+  },
 ])(
-  "drops a train let go beside $name before the engine answers where the check says it may stand",
-  async ({ name, model, at, refusal }) => {
-    const { editor, backend } = await heldTrainBeside(name, model);
+  "drops a train let go beside $name before $before where the check says it may stand",
+  async ({ name, model, at, refusal, shapes }) => {
+    const gate = Promise.withResolvers<void>();
+    disposals.push(() => gate.resolve());
+    const { editor, backend, container } = await heldTrainBeside(name, model, (started) => {
+      if (shapes !== "loading") return;
+      const fetcher = started.container.get(ASSET_FETCHER);
+      const bytes = fetcher.bytes.bind(fetcher);
+      fetcher.bytes = async (path) => {
+        const content = await bytes(path);
+        if (path.includes("/mesh-pack-")) await gate.promise;
+        return content;
+      };
+    });
+    if (shapes === "loaded") {
+      const catalog = container.get(PLACEABLE_CATALOG);
+      await catalog.loadPartSolids(new Set(catalog.parts().map((_, index) => index)));
+      await answered(editor);
+    }
     backend.aim(-80, 0);
     editor.pointerMove(0, 0);
     editor.selectDragMove(0, 0);
-    const waiting = editor.layoutWaiting();
+    const moving = editor.layoutWaiting();
     editor.selectDragEnd(0, 0, 0);
+    const state = () => {
+      const { gesture, selection, selectionRefusal } = editor.snapshot();
+      const box = selection?.members[0]?.box;
+      return {
+        gesture,
+        at: box && Math.round((box.minX + box.maxX) / 2),
+        refusal: selectionRefusal,
+      };
+    };
+    if (shapes === "loading") await new Promise((resolve) => setTimeout(resolve, 50));
+    const waiting = shapes === "loaded" ? moving : editor.layoutWaiting();
+    const held = state();
+    expect({ ...held, gesture: held.gesture?.kind ?? null }).toEqual({
+      gesture: "train",
+      at: -640,
+      refusal: null,
+    });
+    gate.resolve();
     await answered(editor);
-    const { gesture, selection, selectionRefusal } = editor.snapshot();
-    const box = selection?.members[0]?.box;
 
-    expect({
-      waiting,
-      gesture,
-      at: box && Math.round((box.minX + box.maxX) / 2),
-      refusal: selectionRefusal,
-    }).toEqual({ waiting: true, gesture: null, at, refusal });
+    expect({ waiting, ...state() }).toEqual({ waiting: true, gesture: null, at, refusal });
   },
   TIMEOUT_MS,
 );

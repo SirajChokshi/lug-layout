@@ -28,6 +28,7 @@ pub mod network;
 pub mod outer_loop;
 #[cfg(feature = "joints")]
 mod piece_outline;
+mod pieces_left;
 #[cfg(feature = "facts")]
 pub mod pier_course;
 pub mod plan_room;
@@ -84,7 +85,7 @@ pub use outer_loop::{
 };
 pub use rails::{rail_meeting, rail_meetings, EndRail, RailMeeting, UNMEASURED};
 pub use ramp_rest::{ramp_rests_on, RampRest};
-pub use seams::{frame_clear, run_clear, SeamFrame, SeamKit, SeamLine};
+pub use seams::{frame_clear, run_clear, SeamFrame, SeamKit, SeamLine, SeamScene};
 #[cfg(feature = "layout")]
 pub use seat::{ModelSeats, RecordedPiece, SeatOffset, TrackSeat};
 pub use studded_top::rests_on_studded_top;

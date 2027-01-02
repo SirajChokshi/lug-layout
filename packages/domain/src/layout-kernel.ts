@@ -54,12 +54,25 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 162;
+export const LAYOUT_PROTOCOL = 164;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const COVER_LOAD_SEAMS = 10;
 export const COVER_SEAMS = 11;
 const BOUNDS_GROW_FLOATS = 8;
+const OBSTACLE_SEGMENT_FLOATS = 5;
+const OBSTACLE_END_FLOATS = 2;
+const OBSTACLE_CHUNK_BOXES = 8192;
+
+export interface PlayObstacleQuery {
+  readonly track: Float64Array;
+  readonly ends: number;
+  readonly boxes: Float64Array;
+  readonly reach: number;
+  readonly pastEnds: number;
+  readonly expand: number;
+  readonly keep: boolean;
+}
 
 export interface BoundsGrowth {
   readonly lowStepsX: number;
@@ -589,6 +602,11 @@ export interface KernelSeamPose {
   readonly heading: number;
 }
 
+export interface KernelSeamOffset {
+  readonly xLdu: number;
+  readonly zLdu: number;
+}
+
 function writeSeamPose(floats: Float64Array, at: number, pose: KernelSeamPose): void {
   const position = pose.position;
   for (let k = 0; k < ZETA_COEFFICIENTS; k++) floats[at + k] = position[k] as number;
@@ -880,7 +898,7 @@ const PLAN_HEADER_WORDS = 4;
 const PLAN_OUTLINE_HEADER_WORDS = 3;
 const PLAN_EDGE_WORDS = 3;
 const PLAN_POINT_FLOATS = 2;
-const PLAN_RECT_FLOATS = 4;
+export const PLAN_RECT_FLOATS = 4;
 const PLAN_REGION_HEADER_WORDS = 6;
 const PLAN_REGION_LIMITS = 2;
 const PLAN_LINE_FLOATS = 4;
@@ -1058,7 +1076,7 @@ export const PLAN_TRACK_MEETS_OR_OFF =
 export const PLAN_SEAM_CROSSED = 1;
 export const PLAN_SEAM_JOINED = 2;
 export const PLAN_PIECE_WORDS = 1 + NETWORK_POSE_WORDS;
-export const PLAN_PIECE_FLOATS = 4;
+export const PLAN_PIECE_FLOATS = PLAN_RECT_FLOATS + 2;
 interface KernelPlanRect {
   readonly minX: number;
   readonly minZ: number;
@@ -4117,6 +4135,16 @@ export class LayoutKernel {
     );
   }
 
+  everyTurn(x: number, z: number): Float64Array {
+    const count = this.exports.brr_layout_turn_every(x, z);
+    if (count < 0) throw this.failure(count);
+    return new Float64Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_floats(count) >>> 0,
+      count,
+    ).slice();
+  }
+
   trackStrokeLines(asked: KernelStrokeLines): Float64Array {
     const length = 12 + asked.stroke.length + asked.reachability.length + asked.pieces.length;
     const input = this.floatsView(length);
@@ -4289,6 +4317,7 @@ export class LayoutKernel {
   trackSeamRuns(
     kit: number,
     start: KernelSeamPose,
+    offset: KernelSeamOffset,
     goal: KernelSeamPose | null,
     run: ArrayLike<number>,
     length: number,
@@ -4298,11 +4327,14 @@ export class LayoutKernel {
     words[at] = length;
     for (let k = 0; k < length; k++) words[at + 1 + k] = run[k] ?? 0;
     const poseFloats = ZETA_COEFFICIENTS + 1;
-    const staged = goal === null ? poseFloats : 2 * poseFloats;
+    const goalAt = poseFloats + 2;
+    const staged = goal === null ? goalAt : goalAt + poseFloats;
     const floatAt = (this.exports.brr_layout_floats(staged) >>> 0) / 8;
     const floats = this.memoryFloats();
     writeSeamPose(floats, floatAt, start);
-    if (goal !== null) writeSeamPose(floats, floatAt + poseFloats, goal);
+    floats[floatAt + poseFloats] = offset.xLdu;
+    floats[floatAt + poseFloats + 1] = offset.zLdu;
+    if (goal !== null) writeSeamPose(floats, floatAt + goalAt, goal);
     const count = this.exports.brr_layout_track_seam_runs(kit, staged, length + 1);
     if (count < 0) throw this.failure(count);
     const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
@@ -5240,6 +5272,50 @@ export class LayoutKernel {
     const handle = this.exports.brr_layout_routes_new(edges, successors, trains);
     if (handle < 0) throw this.failure(handle);
     return handle;
+  }
+
+  private obstacleTrack: Float64Array | null = null;
+  private obstacleEnds = 0;
+
+  playObstacles(query: PlayObstacleQuery): Float64Array {
+    const { track, ends, boxes, reach, pastEnds, expand, keep } = query;
+    const held = this.obstacleTrack;
+    this.obstacleTrack = null;
+    if (
+      held === null ||
+      this.obstacleEnds !== ends ||
+      held.length !== track.length ||
+      held.some((value, i) => value !== track[i])
+    ) {
+      this.floatsView(track.length).set(track);
+      const segments = (track.length - ends * OBSTACLE_END_FLOATS) / OBSTACLE_SEGMENT_FLOATS;
+      const status = this.exports.brr_layout_obstacles_index(segments, ends);
+      if (status < 0) throw this.failure(status);
+    }
+    const count = boxes.length / SOLID_BOX_FLOATS;
+    const selected = new Float64Array(count);
+    let from = 0;
+    do {
+      const to = Math.min(count, from + OBSTACLE_CHUNK_BOXES);
+      const chunk = boxes.subarray(from * SOLID_BOX_FLOATS, to * SOLID_BOX_FLOATS);
+      this.floatsView(chunk.length).set(chunk);
+      const status = this.exports.brr_layout_obstacles_select(
+        to - from,
+        reach,
+        pastEnds,
+        expand,
+        keep || to < count ? 1 : 0,
+      );
+      if (status < 0) throw this.failure(status);
+      const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+      selected.set(this.memoryWords().subarray(at, at + to - from), from);
+      from = to;
+    } while (from < count);
+    if (keep) {
+      this.obstacleTrack = track;
+      this.obstacleEnds = ends;
+    }
+    return selected;
   }
 
   routesDrop(handle: number): void {

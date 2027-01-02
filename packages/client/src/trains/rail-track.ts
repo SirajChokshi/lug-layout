@@ -130,7 +130,7 @@ export class RailTrack {
   private readonly legRailReach: Float64Array;
   private readonly legSpot = new Float64Array(RAIL_SPOT_FLOATS);
   private readonly lift = new Float64Array(1);
-  private readonly simTrack: SimTrack;
+  readonly simTrack: SimTrack;
   private hiddenPlacements = new Uint8Array(0);
   private layersVersion = 0;
   private readonly segments: ReturnType<typeof routeSegments>;

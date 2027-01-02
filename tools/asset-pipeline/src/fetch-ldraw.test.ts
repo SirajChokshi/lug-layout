@@ -239,6 +239,7 @@ describe("lockDrift", () => {
         ),
         memoryFiles(library),
         memoryFiles(shadow),
+        memoryFiles({}),
       ),
       await auditClosure(["4515.dat", "9999.dat"], [], memoryFiles(library), memoryFiles(shadow)),
     );
@@ -251,6 +252,33 @@ describe("lockDrift", () => {
       "ldraw.lock.json audit: a fresh fetch would add parts/4515.dat",
       "ldraw.lock.json audit absentParts: a fresh fetch would add 9999",
     ]);
+  });
+});
+
+describe("bundleClosure", () => {
+  it("pins the part a project patch includes, with the subfiles and the shadow file that part needs", async () => {
+    const wing = "0 a wing\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 s/wing-new.dat\n";
+    const closure = await bundleClosure(
+      { config: [], references: ["wing.dat"] },
+      memoryFiles({
+        "parts/wing.dat": wing,
+        "parts/s/wing-new.dat": "0 its body, renamed\n",
+        "parts/s/wing-old.dat": "0 its body\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 box5.dat\n",
+        "p/box5.dat": "0 a box\n",
+        "parts/s/unrelated.dat": "0 another body\n",
+      }),
+      memoryFiles({
+        "parts/s/wing-old.dat": "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 4]\n",
+      }),
+      memoryFiles({ "parts/s/wing-new.dat": "0 !LDCAD SNAP_INCL [ref=s/wing-old.dat]\n" }),
+    );
+    expect([...closure.files.keys()].toSorted()).toEqual([
+      "p/box5.dat",
+      "parts/s/wing-new.dat",
+      "parts/s/wing-old.dat",
+      "parts/wing.dat",
+    ]);
+    expect([...closure.connectivity.keys()]).toEqual(["parts/s/wing-old.dat"]);
   });
 });
 

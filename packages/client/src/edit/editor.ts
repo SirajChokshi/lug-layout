@@ -778,6 +778,8 @@ import {
   turnedAbout,
   unionBox,
   type LatticePoint,
+  type PiecePose,
+  type RunOffset,
 } from "./group-transform.ts";
 import { ghostMember, groupGhost, type GhostMember } from "./group-ghost.ts";
 import {
@@ -2758,7 +2760,7 @@ interface LaidPieceCount {
 interface PieceMember {
   readonly index: number | null;
   readonly piece: number;
-  readonly pose: Pose16;
+  readonly pose: PiecePose;
   readonly yPlates: number;
   readonly rise: number;
   readonly layer: number;
@@ -2769,29 +2771,33 @@ interface PieceMember {
 
 class MovedPlanPieces implements PlanPieceSource {
   pieces: ReadonlyArray<PieceMember> = [];
-  poses: ReadonlyArray<Pose16> = [];
+  poses: ReadonlyArray<PiecePose> = [];
 
   catalogIndex(index: number): number {
     return this.pieces[index]?.piece ?? 0;
   }
 
-  pose(index: number): Pose16 {
+  pose(index: number): PiecePose {
     const pose = this.poses[index] ?? this.pieces[index]?.pose;
     if (pose === undefined) throw new RangeError(`moved track piece ${index} has no pose`);
     return pose;
+  }
+
+  offset(index: number): RunOffset {
+    return this.pose(index).runFrame ?? WORLD_TRACK_FRAME;
   }
 }
 
 interface GroupTargets {
   readonly modelPoses: ReadonlyArray<TaggedPose>;
-  readonly piecePoses: ReadonlyArray<Pose16>;
+  readonly piecePoses: ReadonlyArray<PiecePose>;
 }
 
 type ShiftedPose = { -readonly [Key in keyof TaggedPose]: TaggedPose[Key] };
 
 interface MatedTargets extends GroupTargets {
   readonly modelPoses: ShiftedPose[];
-  readonly piecePoses: Pose16[];
+  readonly piecePoses: PiecePose[];
 }
 
 interface GroupPlacement extends GroupTargets {
@@ -4462,8 +4468,25 @@ function placementKey({ refId, colorId, x, z, yPlates, rot }: PlacementPose): st
   return [refId, colorId, x, z, yPlates, rot].join(" ");
 }
 
-function laidPieceKey({ ref, heading, position, yPlates, rise, color }: TrackRecordV2): string {
-  return JSON.stringify([ref, heading, position, yPlates, rise ?? 0, color ?? null]);
+function laidPieceKey({
+  ref,
+  heading,
+  position,
+  yPlates,
+  rise,
+  color,
+  runFrame,
+}: TrackRecordV2): string {
+  return JSON.stringify([
+    ref,
+    heading,
+    position,
+    yPlates,
+    rise ?? 0,
+    color ?? null,
+    runFrame?.xLdu ?? 0,
+    runFrame?.zLdu ?? 0,
+  ]);
 }
 
 function modelView(model: PlacedModel): PlacedModelView {
@@ -6638,7 +6661,7 @@ export class Editor implements IEditor, IEditedWorld {
   private matedOffsetsReach = Number.NaN;
   private matedPosesOf: ReadonlyArray<ModelMember> | null = null;
   private readonly matedPoses: ShiftedPose[] = [];
-  private readonly matedPiecePoses: Pose16[] = [];
+  private readonly matedPiecePoses: PiecePose[] = [];
   private readonly matedScratch: MatedTargets = {
     modelPoses: this.matedPoses,
     piecePoses: this.matedPiecePoses,
@@ -22163,7 +22186,7 @@ export class Editor implements IEditor, IEditedWorld {
     for (let member = 0; member < held.pieces.length; member++) {
       const piece = held.pieces[member];
       const pose = targets ? targets.piecePoses[member] : piece?.pose;
-      if (!piece || !pose) continue;
+      if (!piece || !pose || pose.runFrame) continue;
       moved.push({
         catalogIndex: piece.piece,
         placement: pose,
@@ -22592,6 +22615,7 @@ export class Editor implements IEditor, IEditedWorld {
   private trackSkip(
     pieces: ReadonlyArray<PieceMember>,
     exempt: ReadonlySet<PlacedModel>,
+    riding: ReadonlySet<ConsistHandle> = NO_RIDING_TRAINS,
     into: ScratchTrackSkip = { moving: new Set<number>(), owners: new Set<number>() },
   ): TrackSkip {
     const track = this.trackWorld.drawing();
@@ -22609,12 +22633,22 @@ export class Editor implements IEditor, IEditedWorld {
       const model = models[index];
       if (model && exempt.has(model)) owners.add(index);
     }
+    if (riding.size > 0) {
+      this.railYard.standingFootprints().forEach(({ handle }, vehicle) => {
+        if (riding.has(handle)) owners.add(models.length + vehicle);
+      });
+    }
     return into;
   }
 
   private liftedTrackSkip(lifted: ReadonlySet<PlacedModel>): TrackSkip {
     if (lifted.size === 0) return NO_TRACK_SKIP;
-    const { moving, owners } = this.trackSkip(NO_PIECES, lifted, this.liftSkipScratch);
+    const { moving, owners } = this.trackSkip(
+      NO_PIECES,
+      lifted,
+      NO_RIDING_TRAINS,
+      this.liftSkipScratch,
+    );
     const kept = this.liftSkip;
     if (sameMembers(kept.moving, moving) && sameMembers(kept.owners, owners)) return kept;
     this.liftSkip = { moving: new Set(moving), owners: new Set(owners) };
@@ -22985,8 +23019,8 @@ export class Editor implements IEditor, IEditedWorld {
   private noteTrackLaid(laid: ReadonlyArray<TrackPieceAt>): void {
     const drawing = this.trackWorld.drawing();
     if (drawing === null) return;
-    for (const { piece, pose, yPlates, rise } of laid) {
-      this.facts.noteTrackLaid(drawing.pieceBox(piece, pose, yPlates, rise));
+    for (const at of laid) {
+      this.facts.noteTrackLaid(drawing.pieceBox(at.piece, at.pose, at.yPlates, at.rise, at.frame));
     }
   }
 
@@ -23265,7 +23299,7 @@ export class Editor implements IEditor, IEditedWorld {
   private markMoves(planId: string, edit: GroupEdit, dx: number, dz: number): MarkMoves {
     const track = this.trackWorld.drawing();
     if (!track) return NO_MARK_MOVES;
-    const moved = (pose: Pose16) => pieceTranslated(pose, dx, dz);
+    const moved = (pose: PiecePose) => pieceTranslated(pose, dx, dz);
     const marks = this.plans.markedEnds(planId);
     const landedMarks = track.endPointsMoved(marks, edit.trackSkip.moving, dx, dz);
     const ends = marks.flatMap(({ x, z, kind }, i) => {
@@ -29809,7 +29843,7 @@ export class Editor implements IEditor, IEditedWorld {
             pieces.set(id, {
               index: null,
               piece: piece.piece,
-              pose: piece.pose,
+              pose: drawing?.piecePose(piece) ?? piece.pose,
               yPlates: piece.yPlates,
               rise: piece.rise,
               layer: piece.layer,
@@ -30620,6 +30654,7 @@ export class Editor implements IEditor, IEditedWorld {
   private dropTrain(held: HeldTrain, eventTimeMs: number): void {
     this.deferredWork.delete(HELD_TRAIN);
     const aim = this.aimHeldTrain(held);
+    if (aim.kind === "waiting" && !this.state.readOnly) throw LAYOUT_PENDING;
     this.endGesture();
     if (this.state.readOnly || aim.kind === "off") return;
     if (aim.kind === "refused" || aim.kind === "waiting") {
@@ -32365,7 +32400,7 @@ export class Editor implements IEditor, IEditedWorld {
     for (let member = 0; member < held.pieces.length; member++) {
       const piece = held.pieces[member];
       const pose = placement.piecePoses[member];
-      if (!piece || piece.index === null || !pose) continue;
+      if (!piece || piece.index === null || !pose || pose.runFrame) continue;
       const spec = track.pieceSpec(piece.piece);
       if (!spec) continue;
       const moving = held.trackSkip.moving;
@@ -32621,6 +32656,7 @@ export class Editor implements IEditor, IEditedWorld {
     const exempt = new Set(models);
     const pieces = this.pieceMembers(indices);
     const riding = this.ridingTrains(trains, models, pieces, action);
+    const ridingHandles = new Set(riding.trains.map((train) => train.handle));
     return {
       action,
       models: action === "carry" ? unjoinedMembers(models) : this.modelMembers(models),
@@ -32633,13 +32669,13 @@ export class Editor implements IEditor, IEditedWorld {
           (action === "delete" ? null : this.seatsBlock(pieces, exempt)))
         : null,
       alone,
-      trackSkip: this.trackSkip(pieces, exempt),
+      trackSkip: this.trackSkip(pieces, exempt, ridingHandles),
       riders,
       landing: null,
       copiedTrains: NO_COPIED_TRAINS,
       copiedGroups: null,
       trains: riding.trains,
-      riding: new Set(riding.trains.map((train) => train.handle)),
+      riding: ridingHandles,
     };
   }
 
@@ -33062,11 +33098,12 @@ export class Editor implements IEditor, IEditedWorld {
     const track = this.trackWorld.drawing();
     if (!track) return NO_PIECES;
     return indices.map((index) => {
-      const { piece, pose, yPlates, rise, layer, group, color, owner } = track.laidPiece(index);
+      const at = track.laidPiece(index);
+      const { piece, yPlates, rise, layer, group, color, owner } = at;
       return {
         index,
         piece,
-        pose,
+        pose: track.piecePose(at),
         yPlates,
         rise,
         layer,
@@ -33079,7 +33116,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private trackChange(
     pieces: ReadonlyArray<PieceMember>,
-    targets: ReadonlyArray<Pose16> | null,
+    targets: ReadonlyArray<PiecePose> | null,
     newGroup: NewGroupOf = NO_GROUP,
     newLayers: ReadonlyArray<number> | null = null,
   ): TrackChange {
@@ -33098,11 +33135,12 @@ export class Editor implements IEditor, IEditedWorld {
       lay.push({
         index: index ?? appended++,
         piece,
-        pose,
+        pose: pose16(pose.position, pose.heading),
         yPlates,
         rise,
         color,
         ...tags,
+        ...(pose.runFrame && { frame: track.runFrame(pose.runFrame) }),
         ...(owner === undefined ? {} : { owner }),
       });
     });
@@ -33361,9 +33399,9 @@ export class Editor implements IEditor, IEditedWorld {
     { support: TrackSupport | null; models: Map<string, ModelConnectors | null> }
   >();
 
-  private studSetAt(piece: PieceMember, pose: Pose16): ModelConnectors | null {
+  private studSetAt(piece: PieceMember, pose: PiecePose): ModelConnectors | null {
     const drawing = this.trackWorld.drawing();
-    if (!drawing) return null;
+    if (!drawing || pose.runFrame) return null;
     const support = this.trackWorld.support();
     let cache = this.temporaryStudModels.get(drawing);
     if (!cache || cache.support !== support) {
@@ -33397,7 +33435,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private withLaidSupportsMoved<T>(
     edit: GroupEdit,
-    targets: ReadonlyArray<Pose16>,
+    targets: ReadonlyArray<PiecePose>,
     during: (withdrawn: ReadonlySet<number>) => T,
   ): T {
     const moving = this.refusalSearchIds(edit.exempt);
@@ -33453,7 +33491,7 @@ export class Editor implements IEditor, IEditedWorld {
   private reposedStudSet(
     carried: CarriedLaid,
     piece: PieceMember,
-    target: Pose16,
+    target: PiecePose,
   ): ModelConnectors | null {
     const key = `${piece.index}:${target.position.join(",")}:${target.heading}`;
     const known = carried.tables.get(key);
@@ -33868,18 +33906,19 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  private askPieces(edit: GroupEdit, poses: ReadonlyArray<Pose16>): void {
+  private askPieces(edit: GroupEdit, poses: ReadonlyArray<PiecePose>): void {
     const { moving, owners } = edit.trackSkip;
     this.askOnward(edit.pieces.length, 1, (rank) => {
       const member = edit.pieces[rank];
       const pose = poses[rank];
       if (!member || !pose) return;
       const { piece, yPlates, rise } = member;
-      this.trackWorld.drawing()?.pieceBlock(piece, pose, yPlates, rise, moving, owners);
+      const track = this.trackWorld.drawing();
+      track?.pieceBlock(piece, pose, yPlates, rise, moving, owners, track.runFrame(pose.runFrame));
     });
   }
 
-  private pieceRefusal(edit: GroupEdit, poses: ReadonlyArray<Pose16>): RefusedClick | null {
+  private pieceRefusal(edit: GroupEdit, poses: ReadonlyArray<PiecePose>): RefusedClick | null {
     const { owed } = this.layoutLink;
     try {
       return this.firstPieceRefusal(edit, poses);
@@ -33889,7 +33928,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private firstPieceRefusal(edit: GroupEdit, poses: ReadonlyArray<Pose16>): RefusedClick | null {
+  private firstPieceRefusal(edit: GroupEdit, poses: ReadonlyArray<PiecePose>): RefusedClick | null {
     const track = this.trackWorld.drawing();
     if (!track || edit.pieces.length === 0) return null;
     this.trackWorld.ensureObstacles();
@@ -33900,7 +33939,8 @@ export class Editor implements IEditor, IEditedWorld {
       const pose = poses[index];
       if (!member || !pose) continue;
       const { piece, yPlates, rise } = member;
-      const blocked = track.pieceBlock(piece, pose, yPlates, rise, moving, owners);
+      const frame = track.runFrame(pose.runFrame);
+      const blocked = track.pieceBlock(piece, pose, yPlates, rise, moving, owners, frame);
       if (!blocked) continue;
       const label = this.pieceLabel(member);
       const at = { ...latticeCentre(track.pieceBox(member.piece, pose)), rot: 0 };
@@ -34857,8 +34897,9 @@ export class Editor implements IEditor, IEditedWorld {
     const track = pieces.map((piece, index): TrackRecordV2 => {
       const record = laid[piece];
       if (!record) throw new Error(`track piece ${piece} has no laid record`);
-      const { ref, heading, position, yPlates, rise, color } = record;
+      const { runFrame, ref, heading, position, yPlates, rise, color } = record;
       return {
+        ...(runFrame === undefined ? {} : { runFrame }),
         index,
         ref,
         heading,
@@ -35001,12 +35042,19 @@ export class Editor implements IEditor, IEditedWorld {
       pose,
       component: WHOLE_GROUP_COMPONENT,
     }));
-    const pieces = laid.value.map((at): PieceMember => {
-      const { piece, pose, yPlates, rise, layer, group, color, owner } = at;
+    const piecePoses: PiecePose[] = [];
+    if (track && laid.value.some((at) => at.frame)) {
+      const dropped = await this.whenLayoutAnswers(() => {
+        laid.value.forEach((at, index) => (piecePoses[index] = track.piecePose(at)));
+      });
+      if (dropped !== null) return { ok: false, issues: [{ path: "track", message: dropped }] };
+    }
+    const pieces = laid.value.map((at, index): PieceMember => {
+      const { piece, yPlates, rise, layer, group, color, owner } = at;
       return {
         index: null,
         piece,
-        pose,
+        pose: piecePoses[index] ?? at.pose,
         yPlates,
         rise,
         layer,
@@ -35802,6 +35850,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.forgetWaitingAim();
     this.rehover();
     this.replayShapesWaits();
+    if (this.gesture?.kind === "train") this.resumeQueuedEdits();
   }
 
   private forgetWaitingAim(): void {

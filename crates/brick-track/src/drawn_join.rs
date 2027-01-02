@@ -965,6 +965,7 @@ mod tests {
             min_length_ldu: arc,
             basis_x: std::array::from_fn(|k| cos(k as f64 * HEADING_RADIANS)),
             basis_z: std::array::from_fn(|k| sin(k as f64 * HEADING_RADIANS)),
+            pieces_left: Default::default(),
         }
     }
 

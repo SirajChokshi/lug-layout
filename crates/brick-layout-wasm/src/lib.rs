@@ -19,6 +19,8 @@ mod model_connectors;
 mod model_track;
 #[cfg(feature = "track")]
 mod network;
+#[cfg(feature = "rolling")]
+mod play_obstacles;
 mod ray_seats;
 mod rest;
 #[cfg(feature = "roads")]
@@ -1089,6 +1091,12 @@ pub extern "C" fn brr_layout_search_advance(handle: u32, budget: u32) -> i32 {
 #[no_mangle]
 pub extern "C" fn brr_layout_rect_fit(floats: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.fit_surfaces(floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_turn_every(x: f64, z: f64) -> i32 {
+    STATE.with_borrow_mut(|state| state.every_turn(x, z))
 }
 
 #[allow(unsafe_code)]

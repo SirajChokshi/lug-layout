@@ -34,6 +34,12 @@ export interface ObstacleSources {
   readonly solids: IPartSolids;
   readonly loadSolids: (partIndices: ReadonlySet<number>) => Promise<void>;
   readonly partTitle: (partIndex: number) => string;
+  readonly select: (
+    boxes: Float64Array,
+    reach: number,
+    expand: number,
+    keep: boolean,
+  ) => Promise<Float64Array>;
 }
 
 const MAX = 3;
@@ -58,9 +64,7 @@ function vehicleParts(consists: ReadonlyArray<PlayConsist>, railTopY: number): V
       rigidBodies(vehicle).forEach((rigid, body) => {
         if (!rigid) return;
         for (let k = 0; k < rigid.instances.length; k++) {
-          for (let f = 0; f < SOLID_MATRIX_FLOATS; f++) {
-            parts.local.push(rigid.transforms[k * SOLID_MATRIX_FLOATS + f] ?? 0);
-          }
+          append(parts.local, rigid.transforms, k * SOLID_MATRIX_FLOATS, SOLID_MATRIX_FLOATS);
           parts.part.push(partIndex?.[rigid.instances[k] ?? 0] ?? 0);
           parts.rigid.push(body);
           parts.lift.push(railTopY - vehicle.railTopY);
@@ -130,50 +134,45 @@ interface ModelParts {
   readonly labels: string[];
 }
 
-function nearTrack(rails: RailTrack, box: ArrayLike<number>, at: number, reach: number): boolean {
-  const halfX = ((box[at + MAX] ?? 0) - (box[at] ?? 0)) / 2;
-  const halfZ = ((box[at + MAX + 2] ?? 0) - (box[at + 2] ?? 0)) / 2;
-  const centreX = (box[at] ?? 0) + halfX;
-  const centreZ = (box[at + 2] ?? 0) + halfZ;
-  return rails.network.nearDisk(centreX, centreZ, Math.sqrt(halfX * halfX + halfZ * halfZ), reach);
+function append(to: number[], from: ArrayLike<number>, start: number, count: number): void {
+  for (let f = start; f < start + count; f++) to.push(from[f] ?? 0);
 }
 
-function modelParts(sources: ObstacleSources, reach: number): ModelParts {
-  const { rails, models, solids } = sources;
+async function modelParts(sources: ObstacleSources, reach: number): Promise<ModelParts> {
+  const { models, solids, select } = sources;
   const parts: ModelParts = { matrices: [], boxes: [], part: [], owner: [], labels: [] };
+  const all = models.models().slice();
+  const modelBoxes = Float64Array.from(
+    all.flatMap(({ box }) => [box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ]),
+  );
+  const near = await select(modelBoxes, reach, solids.studReach(), true);
+  const chosen = all.filter((_, m) => near[m] === 1);
   const posed = new PosedPlaceable();
-  const studReach = solids.studReach();
-  for (const model of models.models()) {
-    const { box } = model;
-    const modelBox = [
-      box.minX - studReach,
-      box.minY - studReach,
-      box.minZ - studReach,
-      box.maxX + studReach,
-      box.maxY + studReach,
-      box.maxZ + studReach,
-    ];
-    if (!nearTrack(rails, modelBox, 0, reach)) continue;
-    const { x, z, yPlates, rot } = model.handle;
-    posed.place(model.placeable, x, z, yPlates * PLATE_LDU, rot, solids);
+  const total = chosen.reduce((sum, model) => sum + model.placeable.partTransforms.count, 0);
+  const matrices = new Float64Array(total * SOLID_MATRIX_FLOATS);
+  const candidates = new Float64Array(total * SOLID_BOX_FLOATS);
+  let at = 0;
+  for (const { placeable, handle } of chosen) {
+    posed.place(placeable, handle.x, handle.z, handle.yPlates * PLATE_LDU, handle.rot, solids);
+    const posedMatrices = posed.matrices.subarray(0, posed.count * SOLID_MATRIX_FLOATS);
+    matrices.set(posedMatrices, at * SOLID_MATRIX_FLOATS);
+    candidates.set(posed.boxes.subarray(0, posed.count * SOLID_BOX_FLOATS), at * SOLID_BOX_FLOATS);
+    at += posed.count;
+  }
+  const selected = await select(candidates, reach, 0, false);
+  let c = 0;
+  for (const model of chosen) {
+    const { count, partIndex } = model.placeable.partTransforms;
     const carried = models.carriedParts(model.placeable);
     const owner = parts.labels.length;
-    let kept = false;
-    for (let i = 0; i < posed.count; i++) {
-      if (carried.has(i) || !nearTrack(rails, posed.boxes, i * SOLID_BOX_FLOATS, reach)) {
-        continue;
-      }
-      for (let f = 0; f < SOLID_MATRIX_FLOATS; f++) {
-        parts.matrices.push(posed.matrices[i * SOLID_MATRIX_FLOATS + f] ?? 0);
-      }
-      for (let f = 0; f < SOLID_BOX_FLOATS; f++) {
-        parts.boxes.push(posed.boxes[i * SOLID_BOX_FLOATS + f] ?? 0);
-      }
-      parts.part.push(posed.partIndex[i] ?? 0);
+    for (let i = 0; i < count; i++, c++) {
+      if (selected[c] !== 1 || carried.has(i)) continue;
+      append(parts.matrices, matrices, c * SOLID_MATRIX_FLOATS, SOLID_MATRIX_FLOATS);
+      append(parts.boxes, candidates, c * SOLID_BOX_FLOATS, SOLID_BOX_FLOATS);
+      parts.part.push(partIndex[i] ?? 0);
       parts.owner.push(owner);
-      kept = true;
     }
-    if (kept) parts.labels.push(model.placeable.label);
+    if (parts.owner.at(-1) === owner) parts.labels.push(model.placeable.label);
   }
   return parts;
 }
@@ -237,8 +236,7 @@ function solidIndex(order: number[], indexOf: Map<number, number>, part: number)
 export async function playObstacles(sources: ObstacleSources): Promise<PlayObstacles> {
   const { consists, rails, solids } = sources;
   const vehicles = vehicleParts(consists, rails.railTopY);
-  const reach = vehicleReach(consists, vehicles, solids);
-  const models = modelParts(sources, reach);
+  const models = await modelParts(sources, vehicleReach(consists, vehicles, solids));
   const order: number[] = [];
   const indexOf = new Map<number, number>();
   const vehicleSolid = Int32Array.from(vehicles.part, (part) => solidIndex(order, indexOf, part));

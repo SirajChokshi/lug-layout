@@ -9,6 +9,7 @@ pub mod motion;
 pub mod motion_plugin;
 pub mod path;
 pub mod play_clearance;
+pub mod play_obstacles;
 pub mod real;
 pub mod riding;
 pub mod routes;

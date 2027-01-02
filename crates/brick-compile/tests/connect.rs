@@ -8,7 +8,7 @@ use brick_connect::SPHERE;
 use brick_connect::{
     engaged_offset, mating_faces, Caps, Connector, FacePose, FaceSection, Gender, Grid, Mate,
     MatingFace, PosedFace, Section, SectionShape, Shape, SnapShape, Source, Status, Unreadable,
-    BOX, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED, FLARE_JOINS_NEXT,
+    AXLE, BOX, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED, FLARE_JOINS_NEXT,
     FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
 };
 use brick_extract::bands::{end_faces, outward_round_bands};
@@ -641,6 +641,101 @@ fn a_shadow_stud_the_part_does_not_draw_is_withheld_and_reported() {
             "{part}"
         );
         assert!(!claimed.is_empty(), "{part}");
+    }
+}
+
+#[test]
+fn a_stud_stretched_out_of_a_recess_is_rooted_at_the_face_it_stands_on() {
+    let recessed = "0 Recessed Block\n0 BFC CERTIFY CCW\n\
+        1 16 0 0 0 10 0 0 0 24 0 0 0 10 box5.dat\n\
+        0 BFC INVERTNEXT\n1 16 0 0 0 8 0 0 0 8 0 0 0 8 box5.dat\n\
+        4 16 -10 0 10 -8 0 8 8 0 8 10 0 10\n4 16 10 0 -10 8 0 -8 -8 0 -8 -10 0 -10\n\
+        4 16 10 0 10 8 0 8 8 0 -8 10 0 -10\n4 16 -10 0 -10 -8 0 -8 -8 0 8 -10 0 10\n\
+        1 16 0 8 0 1 0 0 0 3 0 0 0 1 stud2a.dat\n";
+    let flat = "0 Flat Block\n0 BFC CERTIFY CCW\n1 16 0 24 0 10 0 0 0 -24 0 0 0 10 box5.dat\n";
+    let standing = format!("{flat}1 16 0 0 0 1 0 0 0 1.125 0 0 0 1 stud2a.dat\n");
+    let tall = format!("{flat}1 16 0 0 0 1 0 0 0 2.25 0 0 0 1 stud2a.dat\n");
+    let slope = "0 Sloped Block\n0 BFC CERTIFY CCW\n\
+        4 16 -10 2 -10 10 6 -10 10 6 10 -10 2 10\n4 16 -10 24 10 10 24 10 10 24 -10 -10 24 -10\n\
+        4 16 -10 24 -10 10 24 -10 10 6 -10 -10 2 -10\n4 16 10 24 10 -10 24 10 -10 2 10 10 6 10\n\
+        4 16 -10 24 10 -10 24 -10 -10 2 -10 -10 2 10\n4 16 10 24 -10 10 24 10 10 6 10 10 6 -10\n";
+    let on_the_slope =
+        |stretch: f64| format!("{slope}1 16 0 4 0 1 0 0 0 {stretch} 0 0 0 1 stud2a.dat\n");
+    let sloped = on_the_slope(2.0);
+    let tall_on_the_slope = on_the_slope(2.25);
+    let off_the_grid = on_the_slope(2.3);
+    let both_on_the_slope = format!("{sloped}1 16 0 4 0 1 0 0 0 1 0 0 0 1 stud2a.dat\n");
+    let tower = format!("{flat}1 16 0 0 0 1 0 0 0 3 0 0 0 1 stud2a.dat\n");
+    let stud = "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4]\n";
+    let tall_stud = "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 9]\n";
+    let tall_stud_on_the_slope =
+        "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 9] [pos=0 4 0]\n";
+    let stud_on_the_tower = "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4] [pos=0 -8 0]\n";
+    let cases = [
+        ("parts/recessed.dat", recessed, "", vec![(0.0, 4.0)]),
+        ("parts/declared.dat", recessed, stud, vec![(0.0, 4.0)]),
+        ("parts/sloped.dat", &sloped, "", vec![(0.0, 4.0)]),
+        (
+            "parts/sloped-tall.dat",
+            &tall_on_the_slope,
+            tall_stud_on_the_slope,
+            vec![(-4.0, 4.0), (-4.0, 9.0)],
+        ),
+        (
+            "parts/sloped-off-the-grid.dat",
+            &off_the_grid,
+            "",
+            vec![(-4.0, 4.0)],
+        ),
+        (
+            "parts/sloped-both.dat",
+            &both_on_the_slope,
+            "",
+            vec![(-4.0, 4.0)],
+        ),
+        (
+            "parts/tower.dat",
+            &tower,
+            stud_on_the_tower,
+            vec![(8.0, 4.0)],
+        ),
+        ("parts/standing.dat", &standing, "", vec![(0.0, 4.0)]),
+        (
+            "parts/tall.dat",
+            &tall,
+            tall_stud,
+            vec![(0.0, 4.0), (0.0, 9.0)],
+        ),
+    ];
+    let library = with_parts(
+        pinned("ldraw"),
+        &cases
+            .each_ref()
+            .map(|(part, text, ..)| (*part, text.to_string())),
+    );
+    let mut declared = cases
+        .each_ref()
+        .map(|(part, _, snaps, _)| (*part, *snaps))
+        .to_vec();
+    declared.push(("p/stud2a.dat", stud));
+    let shadow = memory(&declared);
+    let vocabulary = shadow_vocabulary(&pinned("ldcad-shadow"));
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(&library, &shadow),
+        PrimitiveConnectors::new(&library, tube_table()),
+        InferredFeatures::new(&library, vocabulary, "p/stud.dat")
+            .expect("the pinned stud measures"),
+    );
+    for (part, _, _, expected) in cases {
+        let records = PartRecords::of(&extractor.extract(part));
+        let studs: Vec<(f64, f64)> = [records.connectivity.faces, records.connectors.faces]
+            .iter()
+            .flatten()
+            .filter(|face| face.gender == Gender::Male)
+            .inspect(|face| assert_eq!((face.origin[0], face.origin[2]), (0.0, 0.0), "{part}"))
+            .map(|face| (face.origin[1], face.sections[0].length))
+            .collect();
+        assert_eq!(studs, expected, "{part}");
     }
 }
 
@@ -1620,6 +1715,159 @@ fn a_stud_tube_whose_entrance_lies_inside_a_deeper_skirt_is_its_receptor_sleeve_
 }
 
 #[test]
+fn the_tubes_under_a_plate_take_studs_whatever_else_on_the_plate_hangs_lower() {
+    let plate = custom_plate(4, 4, &[]);
+    let on_feet = |feet: [(i32, i32, i32); 4]| {
+        let mut text = plate.clone();
+        for (x, z, height) in feet {
+            let half = f64::from(height) / 2.0;
+            text += &format!(
+                "1 16 {x} {} {z} 2 0 0 0 {half} 0 0 0 2 box.dat\n",
+                8.0 + half
+            );
+        }
+        text
+    };
+    let corners = [(-38, -38), (-38, 38), (38, -38), (38, 38)];
+    let library = with_parts(
+        pinned("ldraw"),
+        &[
+            ("parts/low.dat", on_feet(corners.map(|(x, z)| (x, z, 4)))),
+            ("parts/high.dat", on_feet(corners.map(|(x, z)| (x, z, 20)))),
+            (
+                "parts/uneven.dat",
+                on_feet([(-38, 38, 20), (38, -38, 20), (28, 20, 2), (-28, -20, 2)]),
+            ),
+        ],
+    );
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
+    let mut tubes = Vec::new();
+    for x in [-20.0, 0.0, 20.0] {
+        for z in [-20.0, 0.0, 20.0] {
+            tubes.push(round_face(Gender::Female, [x, -8.0, z], -1, 6.0, 4.0));
+        }
+    }
+    for part in ["parts/low.dat", "parts/high.dat", "parts/uneven.dat"] {
+        let females: Vec<FaceKey> = face_keys(&inferred.infer(part).connectors)
+            .into_iter()
+            .filter(|key| key.0 == Gender::Female)
+            .collect();
+        assert_eq!(females, tubes, "{part}");
+    }
+}
+
+fn ledge(y: i32, [outer, inner]: [i32; 2], inner_y: i32) -> String {
+    format!(
+        "4 16 {outer} {y} {outer} {inner} {inner_y} {inner} -{inner} {inner_y} {inner} -{outer} {y} {outer}\n\
+         4 16 -{outer} {y} -{outer} -{inner} {inner_y} -{inner} {inner} {inner_y} -{inner} {outer} {y} -{outer}\n\
+         4 16 {outer} {y} -{outer} {inner} {inner_y} -{inner} {inner} {inner_y} {inner} {outer} {y} {outer}\n\
+         4 16 -{outer} {y} {outer} -{inner} {inner_y} {inner} -{inner} {inner_y} -{inner} -{outer} {y} -{outer}\n"
+    )
+}
+
+#[test]
+fn a_deep_socket_on_feet_opens_at_its_rim_and_never_halfway_down_its_shaft() {
+    let block = |bevel: i32| {
+        let (depth, rim) = (24 - bevel, 6 + bevel);
+        let mut text =
+            String::from("0 A user's block with one deep square socket\n0 BFC CERTIFY CCW\n");
+        text += "1 16 0 24 0 20 0 0 0 -28 0 0 0 20 box5.dat\n";
+        text += &format!("0 BFC INVERTNEXT\n1 16 0 {depth} 0 6 0 0 0 -{depth} 0 0 0 6 box5.dat\n");
+        text += &ledge(24, [20, rim], 24);
+        if bevel > 0 {
+            text += &ledge(24, [rim, 6], depth);
+        }
+        for side in [-25, 25] {
+            text += &format!("1 16 {side} 4 0 5 0 0 0 8 0 0 0 20 box.dat\n");
+        }
+        for (x, z) in [(-18, -18), (-18, 18), (18, -18), (18, 18)] {
+            text += &format!("1 16 {x} 29 {z} 2 0 0 0 5 0 0 0 2 box.dat\n");
+        }
+        text
+    };
+    let library = with_parts(
+        pinned("ldraw"),
+        &[
+            ("parts/sharp.dat", block(0)),
+            ("parts/bevelled.dat", block(1)),
+        ],
+    );
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
+    let mut openings = |part: &str| -> Vec<[f64; 3]> {
+        faces_of(&inferred.infer(part).connectors)
+            .into_iter()
+            .filter(|face| face.gender == Gender::Female)
+            .map(|face| face.origin)
+            .collect()
+    };
+    let rim = [0.0, -24.0, 0.0];
+    assert_eq!(openings("parts/sharp.dat"), [rim]);
+    let bevelled = openings("parts/bevelled.dat");
+    assert!(bevelled.iter().all(|&at| at == rim), "{bevelled:?}");
+}
+
+#[test]
+fn a_socket_with_one_short_wall_opens_at_its_other_walls_and_never_halfway_down() {
+    let brick = |short_wall: f64| {
+        let half = (short_wall - 4.0) / 2.0;
+        format!(
+            "0 A user's brick with a notch in one wall\n0 BFC CERTIFY CCW\n\
+             1 16 0 2 0 10 0 0 0 2 0 0 0 10 box.dat\n\
+             1 16 -8 14 0 2 0 0 0 10 0 0 0 10 box.dat\n\
+             1 16 8 14 0 2 0 0 0 10 0 0 0 10 box.dat\n\
+             1 16 0 14 -8 6 0 0 0 10 0 0 0 2 box.dat\n\
+             1 16 0 {} 8 6 0 0 0 {half} 0 0 0 2 box.dat\n\
+             1 16 -20 6 0 10 0 0 0 6 0 0 0 10 box.dat\n\
+             1 16 20 6 0 10 0 0 0 6 0 0 0 10 box.dat\n",
+            4.0 + half
+        )
+    };
+    let at_the_rim = [round_face(Gender::Female, [0.0, -24.0, 0.0], -1, 6.0, 20.0)];
+    assert_eq!(inferred_faces(brick(24.0)), at_the_rim);
+    for short_wall in [12.0, 20.0] {
+        assert_eq!(inferred_faces(brick(short_wall)), [], "{short_wall}");
+    }
+}
+
+#[test]
+fn a_plate_on_feet_takes_studs_level_with_its_walls_whatever_the_length_of_its_pegs() {
+    let mut plate = custom_plate(4, 1, &[]);
+    for (x, z) in [(-38, -8), (-38, 8), (38, -8), (38, 8)] {
+        plate += &format!("1 16 {x} 14 {z} 2 0 0 0 6 0 0 0 2 box.dat\n");
+    }
+    let peg = "1 0 0 0 -1 0 0 0 1 stud3.dat";
+    assert_eq!(plate.matches(peg).count(), 3);
+    let shorter_pegs = plate.replace(peg, "1 0 0 0 -0.875 0 0 0 1 stud3.dat");
+    let one_wall_deeper = format!(
+        "{plate}1 16 0 6.0015 8 36 0 0 0 2.0015 0 0 0 2 box.dat\n\
+         1 16 38 6.0015 -8 2 0 0 0 2.0015 0 0 0 2 box.dat\n"
+    );
+    let library = with_parts(
+        pinned("ldraw"),
+        &[
+            ("parts/shorter-pegs.dat", shorter_pegs),
+            ("parts/one-wall-deeper.dat", one_wall_deeper),
+        ],
+    );
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
+    let sockets = [-30.0, -10.0, 10.0, 30.0]
+        .map(|x| round_face(Gender::Female, [x, -8.0, 0.0], -1, 6.0, 4.0));
+    for part in ["parts/shorter-pegs.dat", "parts/one-wall-deeper.dat"] {
+        let females: Vec<FaceKey> = face_keys(&inferred.infer(part).connectors)
+            .into_iter()
+            .filter(|key| key.0 == Gender::Female)
+            .collect();
+        assert_eq!(females, sockets, "{part}");
+    }
+}
+
+#[test]
 fn a_collar_round_a_through_stud_hole_stays_a_male() {
     let collar = [
         "0 Custom Collared Round Link End",
@@ -2082,6 +2330,45 @@ fn a_wall_off_to_the_side_does_not_stop_a_stud_sliding_toward_its_line() {
     assert_eq!(at_mouth("parts/walled.dat"), open);
 }
 
+fn raw_box([x0, y0, z0]: [i32; 3], [x1, y1, z1]: [i32; 3]) -> String {
+    format!(
+        "4 16 {x0} {y0} {z0} {x1} {y0} {z0} {x1} {y0} {z1} {x0} {y0} {z1}\n\
+         4 16 {x0} {y1} {z0} {x1} {y1} {z0} {x1} {y1} {z1} {x0} {y1} {z1}\n\
+         4 16 {x0} {y0} {z0} {x1} {y0} {z0} {x1} {y1} {z0} {x0} {y1} {z0}\n\
+         4 16 {x0} {y0} {z1} {x1} {y0} {z1} {x1} {y1} {z1} {x0} {y1} {z1}\n\
+         4 16 {x0} {y0} {z0} {x0} {y1} {z0} {x0} {y1} {z1} {x0} {y0} {z1}\n\
+         4 16 {x1} {y0} {z0} {x1} {y1} {z0} {x1} {y1} {z1} {x1} {y0} {z1}\n"
+    )
+}
+
+#[test]
+fn a_socket_is_read_beside_a_groove_in_another_side_at_the_same_distance() {
+    let core = raw_box([-10, -10, -10], [12, 12, 10]);
+    let groove = raw_box([12, -10, -10], [20, -6, 10]) + &raw_box([12, 6, -10], [20, 12, 10]);
+    let socket = raw_box([-10, 12, -10], [-6, 20, 10])
+        + &raw_box([6, 12, -10], [12, 20, 10])
+        + &raw_box([-6, 12, -10], [6, 20, -6])
+        + &raw_box([-6, 12, 6], [6, 20, 10]);
+    let library = with_parts(
+        pinned("ldraw"),
+        &[(
+            "parts/grooved.dat",
+            format!("0 Custom Grooved Socket\n0 BFC NOCERTIFY\n{core}{groove}{socket}"),
+        )],
+    );
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
+    let faces = faces_of(&inferred.infer("parts/grooved.dat").connectors);
+    let [face] = faces.as_slice() else {
+        panic!("one socket, got {faces:?}");
+    };
+    assert_eq!(
+        (face.gender, face.origin),
+        (Gender::Female, [0.0, -20.0, 0.0])
+    );
+}
+
 fn slit_pocket(far_brick: bool) -> String {
     let upright = |(x0, z0): (f64, f64), (x1, z1): (f64, f64)| {
         format!("4 16 {x0} 0 {z0} {x1} 0 {z1} {x1} 8 {z1} {x0} 8 {z0}\n")
@@ -2127,6 +2414,66 @@ fn a_pocket_with_a_slit_takes_a_receptor_only_when_a_far_brick_closes_the_slit()
     };
     assert_eq!(centred("parts/slit.dat"), 0);
     assert_eq!(centred("parts/slit-closed.dat"), 1);
+}
+
+fn round_cornered_plate_with_a_stud_hole(hole_rims_first: bool) -> String {
+    let rims = "1 16 0 0 0 6 0 0 0 1 0 0 0 6 4-4ndis.dat\n\
+                1 16 0 8 0 6 0 0 0 -1 0 0 0 6 4-4ndis.dat\n";
+    let mut rest = String::from("0 BFC INVERTNEXT\n1 16 0 0 0 6 0 0 0 8 0 0 0 6 48\\4-4cyli.dat\n");
+    for (x, z) in [(1, 1), (1, -1), (-1, 1), (-1, -1)] {
+        let (cx, cz, rx, rz) = (6 * x, 6 * z, 4 * x, 4 * z);
+        rest += &format!("1 16 {cx} 0 {cz} {rx} 0 0 0 1 0 0 0 {rz} 1-4disc.dat\n");
+        rest += &format!("1 16 {cx} 8 {cz} {rx} 0 0 0 -1 0 0 0 {rz} 1-4disc.dat\n");
+        rest += &format!("1 16 {cx} 0 {cz} {rx} 0 0 0 8 0 0 0 {rz} 1-4cyli.dat\n");
+    }
+    for side in [1, -1] {
+        let (near, far, across) = (6 * side, 10 * side, -6 * side);
+        rest += &format!(
+            "4 16 {across} 0 {far} {across} 0 {near} {near} 0 {near} {near} 0 {far}\n\
+             4 16 {near} 8 {far} {near} 8 {near} {across} 8 {near} {across} 8 {far}\n\
+             4 16 {far} 0 {near} {near} 0 {near} {near} 0 {across} {far} 0 {across}\n\
+             4 16 {far} 8 {across} {near} 8 {across} {near} 8 {near} {far} 8 {near}\n\
+             4 16 {near} 0 {far} {near} 8 {far} {across} 8 {far} {across} 0 {far}\n\
+             4 16 {far} 0 {across} {far} 8 {across} {far} 8 {near} {far} 0 {near}\n"
+        );
+    }
+    let lines = if hole_rims_first {
+        format!("{rims}{rest}")
+    } else {
+        format!("{rest}{rims}")
+    };
+    format!("0 Custom Round Cornered Plate\n0 BFC CERTIFY CCW\n{lines}")
+}
+
+#[test]
+fn a_stud_hole_between_rounded_corners_is_open_whichever_lines_the_file_lists_first() {
+    let library = with_parts(
+        pinned("ldraw"),
+        &[
+            (
+                "parts/rims-first.dat",
+                round_cornered_plate_with_a_stud_hole(true),
+            ),
+            (
+                "parts/corners-first.dat",
+                round_cornered_plate_with_a_stud_hole(false),
+            ),
+        ],
+    );
+    let shadow = pinned("ldcad-shadow");
+    let mut extractor = pinned_extractor(&library, &shadow);
+    let mut hole = vec![
+        round_face(Gender::Female, [0.0, 0.0, 0.0], 1, 6.0, 8.0),
+        round_face(Gender::Female, [0.0, -8.0, 0.0], -1, 6.0, 8.0),
+    ];
+    hole.sort();
+    for path in ["parts/rims-first.dat", "parts/corners-first.dat"] {
+        assert_eq!(
+            face_keys(&extractor.extract(path).connectors),
+            hole,
+            "{path}"
+        );
+    }
 }
 
 fn female_faces(connectors: &[Connector]) -> Vec<MatingFace> {
@@ -2310,6 +2657,315 @@ fn a_plate_whose_studs_and_tubes_are_drawn_as_polygons_gets_the_faces_their_prim
         assert_eq!(face_keys(&extraction.connectors), expected, "{sides} sides");
         assert!(extraction.off_lattice.is_empty(), "{sides} sides");
     }
+}
+
+fn block_joined_by_two_cylinders(cylinder: impl Fn(f64) -> String) -> String {
+    let block =
+        "0 Custom Joined Block\n0 BFC CERTIFY CCW\n1 16 0 4 0 20 0 0 0 4 0 0 0 10 box.dat\n";
+    HOLE_X
+        .iter()
+        .fold(block.to_string(), |part, &x| part + &cylinder(x))
+}
+
+fn closed_cylinder(x: f64, radius: f64, top: f64, bottom: f64) -> String {
+    let rim = rim(x, 0.0, radius, 32);
+    faceted_wall(&rim, top, bottom, true)
+        + &faceted_disc(x, 0.0, &rim, top, true)
+        + &faceted_disc(x, 0.0, &rim, bottom, false)
+}
+
+#[test]
+fn stud_cylinders_sunk_into_the_body_are_studs_where_they_stand_a_stud_high_out_of_it() {
+    let above = HOLE_X.map(|x| round_face(Gender::Male, [x, 0.0, 0.0], 1, 6.0, 4.0));
+    let below = HOLE_X.map(|x| round_face(Gender::Male, [x, -8.0, 0.0], -1, 6.0, 4.0));
+    let mut on_both_sides = [above.clone(), below].concat();
+    on_both_sides.sort();
+    for bottom in [0.0, 1.0, 2.5] {
+        assert_eq!(
+            inferred_faces(block_joined_by_two_cylinders(|x| closed_cylinder(
+                x, 6.0, -4.0, bottom
+            ))),
+            above,
+            "down to {bottom}"
+        );
+    }
+    let round_wall = |x: f64| format!("1 16 {x} -4 0 6 0 0 0 6 0 0 0 6 4-4cylc.dat\n");
+    assert_eq!(
+        inferred_faces(block_joined_by_two_cylinders(round_wall)),
+        above
+    );
+    assert_eq!(
+        inferred_faces(block_joined_by_two_cylinders(|x| closed_cylinder(
+            x, 6.0, -4.0, 12.0
+        ))),
+        on_both_sides
+    );
+    for (radius, top) in [(6.0, -3.0), (6.0, -5.0), (5.0, -4.0)] {
+        assert_eq!(
+            inferred_faces(block_joined_by_two_cylinders(|x| closed_cylinder(
+                x, radius, top, 2.0
+            ))),
+            [],
+            "radius {radius} standing out {}",
+            -top
+        );
+    }
+}
+
+fn tray_with_two_studs(wall_top: i32, right_wall: i32, stud: impl Fn(f64) -> String) -> String {
+    let (middle, half) = (f64::from(wall_top) / 2.0, f64::from(-wall_top) / 2.0);
+    let (across, half_across) = (
+        f64::from(right_wall - 20) / 2.0,
+        f64::from(right_wall + 20) / 2.0,
+    );
+    let floor = "0 Custom Tray\n0 BFC CERTIFY CCW\n1 16 0 4 0 24 0 0 0 4 0 0 0 14 box.dat\n";
+    let walls = format!(
+        "1 16 -22 {middle} 0 2 0 0 0 {half} 0 0 0 10 box.dat\n\
+         1 16 {} {middle} 0 2 0 0 0 {half} 0 0 0 10 box.dat\n\
+         1 16 {across} {middle} 12 {half_across} 0 0 0 {half} 0 0 0 2 box.dat\n\
+         1 16 {across} {middle} -12 {half_across} 0 0 0 {half} 0 0 0 2 box.dat\n",
+        right_wall + 2
+    );
+    HOLE_X
+        .iter()
+        .fold(floor.to_string() + &walls, |part, &x| part + &stud(x))
+}
+
+fn round_post(x: f64, radius: f64, height: f64) -> String {
+    format!(
+        "1 16 {x} -{height} 0 {radius} 0 0 0 {height} 0 0 0 {radius} 4-4cyli.dat\n\
+         1 16 {x} -{height} 0 {radius} 0 0 0 1 0 0 0 {radius} 4-4disc.dat\n"
+    )
+}
+
+fn round_stud(x: f64) -> String {
+    round_post(x, 6.0, 4.0)
+}
+
+#[test]
+fn studs_inside_a_wall_take_a_plate_where_it_fits_between_them_and_the_wall() {
+    let studs = HOLE_X.map(|x| round_face(Gender::Male, [x, 0.0, 0.0], 1, 6.0, 4.0));
+    let meshed_stud = |x: f64| faceted_stud(x, 0.0, 32);
+    for wall_top in [-2, -24] {
+        for (drawing, stud) in [
+            ("meshed", &meshed_stud as &dyn Fn(f64) -> String),
+            ("round", &round_stud),
+        ] {
+            assert_eq!(
+                inferred_faces(tray_with_two_studs(wall_top, 20, stud)),
+                studs,
+                "{drawing} studs, wall up to {wall_top}"
+            );
+            assert_eq!(
+                inferred_faces(tray_with_two_studs(wall_top, 18, stud)),
+                studs[..1],
+                "{drawing} studs, wall up to {wall_top}, 8 LDU from the right stud"
+            );
+        }
+    }
+}
+
+#[test]
+fn only_a_solid_post_of_a_studs_own_size_inside_a_wall_is_a_stud() {
+    let tube = |x: f64| {
+        format!(
+            "1 16 {x} -4 0 6 0 0 0 4 0 0 0 6 4-4cyli.dat\n\
+             1 16 {x} -4 0 2 0 0 0 1 0 0 0 2 4-4ring2.dat\n\
+             0 BFC INVERTNEXT\n1 16 {x} -4 0 4 0 0 0 4 0 0 0 4 4-4cyli.dat\n"
+        )
+    };
+    let peg = |x: f64| round_post(x, 4.0, 4.0);
+    let post = |x: f64| round_post(x, 6.0, 6.0);
+    let bar_holes = HOLE_X.map(|x| round_face(Gender::Female, [x, 4.0, 0.0], 1, 4.0, 4.0));
+    let between_the_pegs = [round_face(Gender::Female, [0.0, 4.0, 0.0], 1, 6.0, 4.0)];
+    for (drawing, post, holes) in [
+        (
+            "tube",
+            &tube as &dyn Fn(f64) -> String,
+            bar_holes.as_slice(),
+        ),
+        ("thin peg", &peg, &between_the_pegs),
+        ("tall post", &post, &[]),
+    ] {
+        assert_eq!(
+            inferred_faces(tray_with_two_studs(-24, 20, post)),
+            holes,
+            "{drawing}"
+        );
+    }
+}
+
+#[test]
+fn a_stud_inside_a_wall_takes_a_plate_only_where_nothing_hangs_lower_than_the_plate() {
+    let studs = HOLE_X.map(|x| round_face(Gender::Male, [x, 0.0, 0.0], 1, 6.0, 4.0));
+    let under_a_lid = |height: i32| {
+        let lid = format!("1 16 10 {} 0 10 0 0 0 2 0 0 0 10 box.dat\n", -height - 2);
+        inferred_faces(tray_with_two_studs(-24, 20, round_stud) + &lid)
+    };
+    assert_eq!(under_a_lid(8), studs);
+    assert_eq!(under_a_lid(7), studs[..1]);
+}
+
+fn eared_annulus(inner: &[[f64; 2]], outer: &[[f64; 2]], y: f64) -> String {
+    inner
+        .windows(3)
+        .zip(outer.windows(3))
+        .step_by(2)
+        .flat_map(|(a, b)| {
+            [
+                [b[0], b[2], b[1]],
+                [a[0], a[1], b[0]],
+                [a[1], b[2], b[0]],
+                [a[1], a[2], b[2]],
+            ]
+        })
+        .map(|[p, q, r]| {
+            format!(
+                "3 16 {:.4} {y} {:.4} {:.4} {y} {:.4} {:.4} {y} {:.4}\n",
+                p[0], p[1], q[0], q[1], r[0], r[1]
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_meshed_plate_takes_studs_between_its_tubes_however_the_tube_rims_are_cut_into_triangles() {
+    for sides in [16, 24, 48] {
+        let mut in_ears = faceted_plate(4, 2, sides);
+        for x in [-20.0, 0.0, 20.0] {
+            let (bore, skin) = (rim(x, 0.0, 6.0, sides), rim(x, 0.0, 8.0, sides));
+            let strips = faceted_annulus(&bore, &skin, 8.0);
+            assert!(in_ears.contains(&strips));
+            in_ears = in_ears.replace(&strips, &eared_annulus(&bore, &skin, 8.0));
+        }
+        let library = with_parts(
+            pinned("ldraw"),
+            &[
+                ("parts/primitives.dat", custom_plate(4, 2, &[])),
+                ("parts/eared.dat", in_ears),
+            ],
+        );
+        let shadow = pinned("ldcad-shadow");
+        let mut extractor = pinned_extractor(&library, &shadow);
+        let expected = face_keys(&extractor.extract("parts/primitives.dat").connectors);
+        assert_eq!(
+            face_keys(&extractor.extract("parts/eared.dat").connectors),
+            expected,
+            "{sides} sides"
+        );
+    }
+}
+
+fn cell_face_around(x: f64, rim: &[[f64; 2]], y: f64, upward: bool) -> String {
+    let sides = rim.len() - 1;
+    let corner = |k: usize| {
+        let (dx, dz) = [(10.0, 10.0), (-10.0, 10.0), (-10.0, -10.0), (10.0, -10.0)][k % 4];
+        [x + dx, dz]
+    };
+    let seen_from = |k: usize| k * sides / 4 + sides / 16;
+    (0..4)
+        .flat_map(|k| {
+            let fan = (seen_from(k)..seen_from(k + 1))
+                .map(move |v| [rim[v % sides], corner(k), rim[(v + 1) % sides]]);
+            fan.chain([[rim[seen_from(k + 1) % sides], corner(k), corner(k + 1)]])
+        })
+        .map(|[a, b, c]| {
+            let (b, c) = if upward { (b, c) } else { (c, b) };
+            format!(
+                "3 16 {:.4} {y} {:.4} {:.4} {y} {:.4} {:.4} {y} {:.4}\n",
+                a[0], a[1], b[0], b[1], c[0], c[1]
+            )
+        })
+        .collect()
+}
+
+const HOLE_X: [f64; 2] = [-10.0, 10.0];
+
+fn plate_with_two_stud_sockets(sides: u32, wall: impl Fn(f64, &[[f64; 2]]) -> String) -> String {
+    let mut plate = String::from(
+        "0 Custom Socket Plate\n0 BFC CERTIFY CCW\n1 16 0 8 0 20 0 0 0 -8 0 0 0 10 box5.dat\n",
+    );
+    for x in HOLE_X {
+        let rim = rim(x, 0.0, 6.0, sides);
+        plate += &cell_face_around(x, &rim, 8.0, false);
+        plate += &faceted_disc(x, 0.0, &rim, 4.0, false);
+        plate += &wall(x, &rim);
+    }
+    plate
+}
+
+fn plate_with_two_through_holes(sides: u32) -> String {
+    let mut plate = String::from(
+        "0 Custom Holed Plate\n0 BFC CERTIFY CCW\n\
+         4 16 20 0 10 20 8 10 -20 8 10 -20 0 10\n4 16 -20 0 -10 -20 8 -10 20 8 -10 20 0 -10\n\
+         4 16 20 0 -10 20 8 -10 20 8 10 20 0 10\n4 16 -20 0 10 -20 8 10 -20 8 -10 -20 0 -10\n",
+    );
+    for x in HOLE_X {
+        let rim = rim(x, 0.0, 6.0, sides);
+        plate += &cell_face_around(x, &rim, 8.0, false);
+        plate += &cell_face_around(x, &rim, 0.0, true);
+        plate += &faceted_wall(&rim, 0.0, 8.0, false);
+    }
+    plate
+}
+
+fn inferred_faces(part: String) -> Vec<FaceKey> {
+    let library = with_parts(pinned("ldraw"), &[("parts/custom.dat", part)]);
+    let shadow = pinned("ldcad-shadow");
+    face_keys(
+        &pinned_extractor(&library, &shadow)
+            .extract("parts/custom.dat")
+            .connectors,
+    )
+}
+
+#[test]
+fn a_stud_fits_each_round_hole_cut_into_a_flat_face_drawn_as_plain_triangles() {
+    let sockets = HOLE_X.map(|x| round_face(Gender::Female, [x, -8.0, 0.0], -1, 6.0, 4.0));
+    let mut through: Vec<FaceKey> = HOLE_X
+        .iter()
+        .flat_map(|&x| {
+            [
+                round_face(Gender::Female, [x, 0.0, 0.0], 1, 6.0, 8.0),
+                round_face(Gender::Female, [x, -8.0, 0.0], -1, 6.0, 8.0),
+            ]
+        })
+        .collect();
+    through.sort();
+    for sides in [16, 32, 64] {
+        let meshed =
+            plate_with_two_stud_sockets(sides, |_, rim| faceted_wall(rim, 4.0, 8.0, false));
+        assert_eq!(inferred_faces(meshed), sockets, "{sides} sides");
+        assert_eq!(
+            inferred_faces(plate_with_two_through_holes(sides)),
+            through,
+            "{sides} sides, through"
+        );
+    }
+    let round_wall = |x: f64, _: &[[f64; 2]]| {
+        format!("0 BFC INVERTNEXT\n1 16 {x} 4 0 6 0 0 0 4 0 0 0 6 4-4cyli.dat\n")
+    };
+    assert_eq!(
+        inferred_faces(plate_with_two_stud_sockets(16, round_wall)),
+        sockets
+    );
+}
+
+#[test]
+fn a_nib_reaching_past_the_sides_of_a_round_hole_blocks_it() {
+    let sides = 32;
+    let nib = |x: f64, rim: &[[f64; 2]]| {
+        let wall = faceted_wall(rim, 4.0, 8.0, false);
+        if x > 0.0 {
+            return wall;
+        }
+        let ([ax, az], [bx, bz]) = (rim[0], rim[2]);
+        wall + &format!("3 16 {ax:.4} 8 {az:.4} {bx:.4} 8 {bz:.4} 0 8 10\n")
+    };
+    assert_eq!(
+        inferred_faces(plate_with_two_stud_sockets(sides, nib)),
+        [round_face(Gender::Female, [10.0, -8.0, 0.0], -1, 6.0, 4.0)]
+    );
 }
 
 fn post_beside_a_faceted_stud(post: &str) -> String {
@@ -3481,6 +4137,105 @@ fn custom_hub(hole: &str) -> String {
         "0 Custom Hub\n0 BFC CERTIFY CCW\n1 16 0 20 0 20 0 0 0 -20 0 0 0 20 box5.dat\n{hole}\n0 BFC INVERTNEXT\n1 16 0 4 0 6 0 0 0 1 0 0 0 6 4-4disc.dat\n1 16 0 20 0 6 0 0 0 1 0 0 0 6 4-4ndis.dat\n{}",
         hub_ring(20, 20, 6)
     )
+}
+
+fn rib_down_from_a_roof(roof_y: i32, foot_y: i32, half_width_at_the_roof: f64) -> String {
+    let mut rib = format!("4 16 1 {foot_y} 4 1 {foot_y} -4 -1 {foot_y} -4 -1 {foot_y} 4\n");
+    for side in [1.0, -1.0] {
+        let [foot, roof, end] = [1.0, half_width_at_the_roof, 4.0].map(|v| v * side);
+        let [other_foot, other_roof, other_end] = [foot, roof, end].map(|v| -v);
+        rib += &format!(
+            "4 16 {foot} {foot_y} {other_end} {foot} {foot_y} {end} {roof} {roof_y} {end} {roof} {roof_y} {other_end}\n\
+             4 16 {foot} {foot_y} {end} {other_foot} {foot_y} {end} {other_roof} {roof_y} {end} {roof} {roof_y} {end}\n"
+        );
+    }
+    rib
+}
+
+const RIB_LEANS: [f64; 3] = [1.0, 0.999999, 1.000001];
+
+#[test]
+fn a_rib_that_leans_by_rounding_dust_leaves_the_stud_hole_it_stands_in_open() {
+    let bricks = RIB_LEANS.map(|half_width_at_the_roof| {
+        (
+            format!("parts/{half_width_at_the_roof}.dat"),
+            format!(
+                "0 Custom Ribbed Brick\n0 BFC CERTIFY CCW\n\
+                 1 16 0 24 0 10 0 0 0 -24 0 0 0 10 box5.dat\n\
+                 0 BFC INVERTNEXT\n\
+                 1 16 0 24 0 6 0 0 0 -20 0 0 0 6 box5.dat\n{}{}",
+                hub_ring(24, 10, 6),
+                rib_down_from_a_roof(4, 20, half_width_at_the_roof)
+            ),
+        )
+    });
+    let library = with_parts(
+        pinned("ldraw"),
+        &bricks
+            .each_ref()
+            .map(|(path, text)| (path.as_str(), text.clone())),
+    );
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
+    for (path, _) in &bricks {
+        assert_eq!(
+            face_keys(&inferred.infer(path).connectors),
+            [round_face(Gender::Female, [0.0, -24.0, 0.0], -1, 6.0, 4.0)],
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_rib_that_leans_by_rounding_dust_ends_the_axle_hole_it_stands_in() {
+    let hubs = RIB_LEANS.map(|half_width_at_the_roof| {
+        (
+            format!("parts/{half_width_at_the_roof}.dat"),
+            custom_hub(&format!(
+                "1 16 0 20 0 1 0 0 0 -16 0 0 0 1 axlehole.dat\n{}",
+                rib_down_from_a_roof(4, 6, half_width_at_the_roof)
+            )),
+        )
+    });
+    let library = with_parts(
+        pinned("ldraw"),
+        &hubs
+            .each_ref()
+            .map(|(path, text)| (path.as_str(), text.clone())),
+    );
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures")
+        .with_axle_probe("p/axleend.dat")
+        .expect("the pinned axle end measures");
+    for (path, _) in &hubs {
+        let holes: Vec<([f64; 3], f64)> = faces_of(&inferred.infer(path).connectors)
+            .iter()
+            .filter(|face| face.sections[0].code == AXLE)
+            .map(|face| (face.origin, face.sections[0].length))
+            .collect();
+        assert_eq!(holes, [([0.0, -20.0, 0.0], 14.0)], "{path}");
+    }
+}
+
+#[test]
+fn a_plate_cut_at_45_degrees_takes_a_stud_all_along_its_cut_edge() {
+    let library = pinned("ldraw");
+    let shadow = pinned("ldcad-shadow");
+    let plate = pinned_extractor(&library, &shadow).extract("parts/30504.dat");
+    let mut along_the_cut: Vec<FaceKey> = face_keys(&plate.connectors)
+        .into_iter()
+        .filter(|(gender, [x, _, z], ..)| {
+            *gender == Gender::Female && x + z == i64::from(20 * units::SIXTEENTHS_PER_LDU)
+        })
+        .collect();
+    along_the_cut.dedup();
+    let expected: Vec<FaceKey> = [-50.0, -30.0, -10.0, 10.0, 30.0, 50.0, 70.0]
+        .iter()
+        .map(|x| round_face(Gender::Female, [*x, -8.0, 20.0 - x], -1, 6.0, 4.0))
+        .collect();
+    assert_eq!(along_the_cut, expected);
 }
 
 fn custom_cross_stub(notch_depth: f64) -> String {

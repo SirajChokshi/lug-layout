@@ -358,19 +358,18 @@ export function withStanding(
   [bottom, top]: readonly [number, number],
   standing: ReadonlyArray<StandingOutline>,
 ): { readonly obstacles: TrackObstacles; readonly pending: boolean } {
-  const trains = standing.filter((vehicle) => vehicle.railTopLdu < top && bottom < vehicle.topLdu);
   const obstacles = band.obstacles;
-  if (trains.length === 0) return band;
   const base = obstacles.blockers.length;
+  const near = standing
+    .map((vehicle, k) => ({ ...vehicle, owner: base + k }))
+    .filter((vehicle) => vehicle.railTopLdu < top && bottom < vehicle.topLdu);
+  if (near.length === 0) return band;
   return {
     obstacles: {
       ...obstacles,
-      outlines: [...obstacles.outlines, ...trains.map((solid) => solid.outline)],
-      outlineOwners: Int32Array.from([
-        ...obstacles.outlineOwners,
-        ...trains.map((_, k) => base + k),
-      ]),
-      blockers: [...obstacles.blockers, ...trains.map((solid) => trainSubject(solid.label))],
+      outlines: [...obstacles.outlines, ...near.map((solid) => solid.outline)],
+      outlineOwners: Int32Array.from([...obstacles.outlineOwners, ...near.map((v) => v.owner)]),
+      blockers: [...obstacles.blockers, ...standing.map((solid) => trainSubject(solid.label))],
     },
     pending: band.pending,
   };

@@ -27,10 +27,10 @@ const OPPOSED_COSINE: f64 = 1e-6;
 const CYLINDER_KIND: &str = "cyli";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct HoleEnd {
-    counterbore_radius: f64,
+pub(super) struct HoleEnd {
+    pub(super) counterbore_radius: f64,
     counterbore_length: f64,
-    bore_radius: f64,
+    pub(super) bore_radius: f64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -98,6 +98,12 @@ impl PrimitiveTable {
             }
         }
         Ok(table)
+    }
+
+    pub(super) fn hole_ends(&self) -> Vec<HoleEnd> {
+        let mut ends: Vec<(&String, &HoleEnd)> = self.hole_ends.iter().collect();
+        brick_math::sort_by_key(&mut ends, |&(primitive, _)| primitive);
+        ends.into_iter().map(|(_, end)| *end).collect()
     }
 }
 
@@ -824,6 +830,10 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
             found: HashMap::new(),
             numbering: PieceNumbering::new(library),
         }
+    }
+
+    pub(super) fn table(&self) -> &PrimitiveTable {
+        &self.table
     }
 
     pub fn open_primitives(&self) -> Vec<String> {

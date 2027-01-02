@@ -52,6 +52,7 @@ import {
   type SlantedOpening,
   type KernelConnectorModel,
   type TileAlignInput,
+  type PlayObstacleQuery,
   type TilingCover,
   type TilingInput,
   type StagedModelTable,
@@ -1620,7 +1621,8 @@ export class LayoutLink {
         if (
           reply.answer.op === "runFrameJudge" ||
           reply.answer.op === "upperParts" ||
-          reply.answer.op === "crossingCheck"
+          reply.answer.op === "crossingCheck" ||
+          reply.answer.op === "playObstacles"
         ) {
           const waiting = this.runFrameWaits.get(reply.ticket);
           this.runFrameWaits.delete(reply.ticket);
@@ -3080,6 +3082,10 @@ export class LayoutLink {
     return this.floatQuery((ticket) => ({ op: "crossingCheck", ticket, input }));
   }
 
+  playObstacles(query: PlayObstacleQuery): Promise<Float64Array | null> {
+    return this.floatQuery((ticket) => ({ op: "playObstacles", ticket, query }));
+  }
+
   private async floatQuery(callFor: (ticket: number) => EngineCall): Promise<Float64Array | null> {
     const status = await this.start();
     if (status.state !== "loaded") return null;
@@ -4488,7 +4494,8 @@ export class LayoutTrackEngine {
   trackSeamRuns(
     kit: number,
     start: Arg<"trackSeamRuns", 1>,
-    goal: Arg<"trackSeamRuns", 2>,
+    offset: Arg<"trackSeamRuns", 2>,
+    goal: Arg<"trackSeamRuns", 3>,
     run: ArrayLike<number>,
     length: number,
   ): number {
@@ -4498,6 +4505,8 @@ export class LayoutTrackEngine {
     const words = this.begin(TRACK_ENGINE.seamRuns);
     words.push(kit);
     writeSeamPose(words, start);
+    words.push(offset.xLdu);
+    words.push(offset.zLdu);
     if (goal === null) words.push(0);
     else {
       words.push(1);
@@ -4638,6 +4647,13 @@ export class LayoutTrackEngine {
   ): Out<"trackJoinTargets"> {
     writeValue(this.begin(TRACK_ENGINE.joinTargets), [ends, curve, from]);
     return this.decoded(TRACK_ENGINE.joinTargets, this.finish()) as Out<"trackJoinTargets">;
+  }
+
+  everyTurn(x: number, z: number): Out<"everyTurn"> {
+    const words = this.begin(TRACK_ENGINE.everyTurn, 0);
+    words.push(x);
+    words.push(z);
+    return this.decoded(TRACK_ENGINE.everyTurn, this.finish()) as Out<"everyTurn">;
   }
 
   trackSwap(swap: Arg<"trackSwap", 0>): Out<"trackSwap"> {

@@ -35,7 +35,7 @@ import {
   type TrackEnd,
   WORLD_TRACK_FRAME,
 } from "@brr/domain";
-import { PLATE_LDU, composePose16, type Pose16 } from "@brr/math";
+import { PLATE_LDU, composePose16 } from "@brr/math";
 import {
   PLAN_SCENE_BACKEND,
   SCENE_BACKEND,
@@ -126,6 +126,7 @@ import {
   type TrackRouteView,
   type UnsupportedPiece,
 } from "./track-drawing.ts";
+import type { PiecePose } from "./group-transform.ts";
 import { ModelBands } from "./model-bands.ts";
 import { planLevelGlyph, planPartGlyph, planPartLines } from "./plan-part-lines.ts";
 import type { SupportBand } from "./track-bands.ts";
@@ -154,7 +155,7 @@ export interface GroupModelTrack {
 
 export interface GroupPieceTrack {
   readonly piece: number;
-  readonly pose: Pose16;
+  readonly pose: PiecePose;
   readonly yPlates: number;
   readonly rise: number;
 }
@@ -461,6 +462,7 @@ export class TrackWorld implements ITrackWorld {
       if (!piece) throw new Error(`no carried track piece ${index}`);
       return piece.placement;
     },
+    offset: () => WORLD_TRACK_FRAME,
   };
   private pendingRestored: TrackDrawing | null = null;
   private paint = new BuilderPaint();
@@ -482,6 +484,7 @@ export class TrackWorld implements ITrackWorld {
   private readonly exactLayers = new Map<PlacedModel, ReadonlySet<number>>();
   private layoutVersion = 0;
   private obstaclesVersion = -1;
+  private obstaclesTrains = -1;
   private trackSupport: TrackSupport | null = null;
   private supportMeasured: MeasuredSupport | null = null;
   private supportLoading = false;
@@ -538,7 +541,8 @@ export class TrackWorld implements ITrackWorld {
     @inject(CONNECTOR_TABLES) private readonly connectorTables: Pick<IConnectorTables, "load">,
     @inject(MODEL_TABLES)
     private readonly modelTables: Pick<IModelTables, "addJobProvider" | "prebuilt" | "tables">,
-    @inject(RAIL_YARD) private readonly railYard: Pick<IRailYard, "standingFootprints">,
+    @inject(RAIL_YARD)
+    private readonly railYard: Pick<IRailYard, "standingFootprints" | "trainsVersion">,
     @inject(PLAN_SCENE_BACKEND)
     private readonly plan: Pick<
       IPlanSceneBackend,
@@ -915,6 +919,7 @@ export class TrackWorld implements ITrackWorld {
     const drawing = this.track;
     if (drawing) {
       for (const { piece, pose, yPlates, rise } of pieces) {
+        if (pose.runFrame) continue;
         ends.push(...drawing.pieceEndsAt(piece, pose, yPlates, rise));
       }
     }
@@ -1407,10 +1412,16 @@ export class TrackWorld implements ITrackWorld {
     if (!drawing) return;
     drawing.setBands((low, high, reach, head) => this.supportBand(drawing, low, high, reach, head));
     this.obstaclesVersion = this.layoutVersion;
+    this.obstaclesTrains = this.railYard.trainsVersion();
   }
 
   ensureObstacles(): void {
-    if (this.obstaclesVersion !== this.layoutVersion) this.setObstacles();
+    if (
+      this.obstaclesVersion !== this.layoutVersion ||
+      this.obstaclesTrains !== this.railYard.trainsVersion()
+    ) {
+      this.setObstacles();
+    }
   }
 
   measureSupport(): void {
