@@ -1,18 +1,31 @@
+import { PART_CELL_HEIGHT_INTS, PART_CELL_PLAN_INTS } from "@brr/catalog";
 import {
   ENVELOPE_BOX_FLOATS,
   ENVELOPE_SEGMENT_FLOATS,
+  PART_COLUMN_WORDS,
   SOLID_BOX_FLOATS,
   SOLID_MATRIX_FLOATS,
   posedBoxBounds,
+  type EnvelopeParts,
   type GuideGeometry,
   type KernelBogie,
   type KernelClearance,
   type KernelGuide,
   type KernelGuideway,
+  type KernelPartColumns,
   type KernelRoute,
   type KernelTrainSection,
 } from "@brr/domain";
-import { HALF_TURN_16, PLATE_LDU, normalizeHeading16, type Pose16 } from "@brr/math";
+import {
+  HALF_TURN_16,
+  PLATE_LDU,
+  isRot90,
+  normalizeHeading16,
+  rot90Cos,
+  rot90Sin,
+  type Pose16,
+  type Rot90,
+} from "@brr/math";
 import type { PieceKind } from "@brr/schema/bundle";
 import type { IPartSolids } from "../catalog/part-solids.ts";
 import type { PlayModel } from "../play/play-models.ts";
@@ -24,6 +37,7 @@ import { trainLabel, type RailTrain } from "./rail-yard.ts";
 
 const MIN_Y = 1;
 const MAX_Y = 4;
+const QUARTER_SLACK = 1e-9;
 export const CLEARANCE_BUDGET = 20_000;
 const OUTLINE_PAIRS_PER_CALL = 1;
 const CHECK_UNITS_PER_CALL = 1;
@@ -36,6 +50,7 @@ export interface ClearanceSources {
   trainsVersion(): number;
   namesVersion(): number;
   solids(): IPartSolids;
+  answeredJobs(): Uint32Array;
 }
 
 export type EnvelopeState =
@@ -67,6 +82,7 @@ const NO_SEGMENTS = new Float64Array(0);
 const NO_ENGINE: EnvelopeState = { kind: "noEngine" };
 const NO_TRAINS: EnvelopeState = { kind: "noTrains" };
 const ENVELOPE_MADE: EnvelopeResult = { made: true, failed: null };
+const NEVER_ASKED = 0;
 
 const PIECE_PHRASE: Readonly<Record<PieceKind, string>> = {
   straight: "a straight",
@@ -129,6 +145,73 @@ function rigidBoxes(
   return out;
 }
 
+function quarterTurn(vehicle: ConsistVehicle, model: PlayModel): Rot90 | null {
+  const yaw = (vehicle.part ?? model.model.vehicles[vehicle.vehicle])?.yaw ?? Number.NaN;
+  const quarters = yaw / (Math.PI / 2) + (vehicle.reversed ? 2 : 0);
+  const whole = Math.round(quarters);
+  const turn = ((whole % 4) + 4) % 4;
+  return Math.abs(quarters - whole) < QUARTER_SLACK && isRot90(turn) ? turn : null;
+}
+
+function columnsOf(
+  rigid: RigidBodyInstances,
+  vehicle: ConsistVehicle,
+  model: PlayModel,
+  solids: IPartSolids,
+): KernelPartColumns | null {
+  const { cells, partTransforms, instanceCount } = model.model;
+  const turn = quarterTurn(vehicle, model);
+  if (!cells?.partCells || turn === null) return null;
+  const { start, instance, cellBox, heightBox } = cells.partCells;
+  const { instances, transforms } = rigid;
+  const partOf = new Int32Array(instanceCount).fill(-1);
+  for (let part = 0; part < instances.length; part++) partOf[instances[part] ?? 0] = part;
+  const counts = new Uint32Array(instances.length);
+  let total = 0;
+  for (let e = 0; e < instance.length; e++) {
+    const part = partOf[instance[e] ?? 0] ?? -1;
+    if (part < 0) continue;
+    counts[part] = (counts[part] ?? 0) + 1;
+    total++;
+  }
+  const next = new Uint32Array(instances.length);
+  for (let part = 1; part < instances.length; part++) {
+    next[part] = (next[part - 1] ?? 0) + (counts[part - 1] ?? 0);
+  }
+  const entries = new Int32Array(total * PART_COLUMN_WORDS);
+  for (let cell = 0; cell + 1 < start.length; cell++) {
+    for (let e = start[cell] ?? 0; e < (start[cell + 1] ?? 0); e++) {
+      const part = partOf[instance[e] ?? 0] ?? -1;
+      if (part < 0) continue;
+      const slot = next[part] ?? 0;
+      next[part] = slot + 1;
+      const at = slot * PART_COLUMN_WORDS;
+      entries[at] = cell % cells.width;
+      entries[at + 1] = Math.floor(cell / cells.width);
+      for (let k = 0; k < PART_CELL_PLAN_INTS; k++) {
+        entries[at + 2 + k] = cellBox[e * PART_CELL_PLAN_INTS + k] ?? 0;
+      }
+      for (let k = 0; k < PART_CELL_HEIGHT_INTS; k++) {
+        entries[at + 6 + k] = heightBox[e * PART_CELL_HEIGHT_INTS + k] ?? 0;
+      }
+    }
+  }
+  const from = (instances[0] ?? 0) * SOLID_MATRIX_FLOATS;
+  const x = cells.originX - (partTransforms[from + 3] ?? 0);
+  const z = cells.originZ - (partTransforms[from + 11] ?? 0);
+  return {
+    turn,
+    offsetLdu: [
+      (transforms[3] ?? 0) + rot90Cos(turn) * x + rot90Sin(turn) * z,
+      cells.restY - vehicle.railTopY,
+      (transforms[11] ?? 0) - rot90Sin(turn) * x + rot90Cos(turn) * z,
+    ],
+    studReachLdu: solids.studReach(),
+    counts,
+    entries,
+  };
+}
+
 export function sectionOf(
   vehicle: ConsistVehicle,
   model: PlayModel,
@@ -147,6 +230,7 @@ export function sectionOf(
       pivotXLdu: gear.pivotXLdu,
       pivotZLdu: gear.pivotZLdu,
       boxes: rigid ? rigidBoxes(rigid, model, solids, vehicle.railTopY) : new Float64Array(0),
+      columns: rigid ? columnsOf(rigid, vehicle, model, solids) : null,
     });
     return { kind: "bogie", bogie: bogies.length - 1 };
   };
@@ -157,6 +241,7 @@ export function sectionOf(
     rear,
     bogies,
     body: rigidBoxes(vehicle.body, model, solids, vehicle.railTopY),
+    bodyColumns: columnsOf(vehicle.body, vehicle, model, solids),
     starts: [start],
   };
 }
@@ -217,11 +302,15 @@ function settled(built: Built): EnvelopeState | null {
   return built.state;
 }
 
+function withoutGuideway(built: Built): void {
+  if (built.guideway !== null) built.kernel.guidewayDrop(built.guideway);
+  built.guideway = null;
+}
+
 function freed(built: Built): void {
   if (built.envelope !== null) built.kernel.envelopeDrop(built.envelope);
-  if (built.guideway !== null) built.kernel.guidewayDrop(built.guideway);
   built.envelope = null;
-  built.guideway = null;
+  withoutGuideway(built);
 }
 
 interface DrawnOutline {
@@ -301,8 +390,10 @@ export interface PassingGroup {
 
 export class ClearanceEnvelopes {
   private built: Built | null = null;
+  private former: Built | null = null;
   private checking: Built | null = null;
   private checksLeft = 0;
+  private job = NEVER_ASKED;
   private version = 0;
   private labelsVersion = 0;
   private seenKernel: EnvelopeKernel | null = null;
@@ -372,17 +463,19 @@ export class ClearanceEnvelopes {
     return null;
   }
 
-  startCheck(boxes: Float64Array, count: number): TrainClearance | null {
+  startCheck(parts: EnvelopeParts, forget = false): TrainClearance | null {
     const built = this.current();
     this.checking = null;
-    if (!built || built.envelope === null || count === 0) return CLEAR;
+    this.job = NEVER_ASKED;
+    if (!built || built.envelope === null || parts.instances.length === 0) return CLEAR;
     const first = built.kernel.envelopeCheckStart(
       built.envelope,
-      boxes,
-      count,
+      parts,
       CLEARANCE_BUDGET,
       CHECK_UNITS_PER_CALL,
+      forget,
     );
+    this.job = built.kernel.lastCheckJob();
     if (first) return this.explain(built, first);
     this.checking = built;
     return this.continueCheck();
@@ -397,19 +490,20 @@ export class ClearanceEnvelopes {
     return this.explain(built, verdict);
   }
 
-  startChecks(boxes: Float64Array, counts: Int32Array): ReadonlyArray<TrainClearance> | null {
+  startChecks(parts: EnvelopeParts): ReadonlyArray<TrainClearance> | null {
     const built = this.current();
     this.checking = null;
-    if (!built || built.envelope === null) return Array.from(counts, () => CLEAR);
+    this.job = NEVER_ASKED;
+    if (!built || built.envelope === null) return Array.from(parts.counts, () => CLEAR);
     this.checking = built;
-    this.checksLeft = counts.length;
+    this.checksLeft = parts.counts.length;
     const first = built.kernel.envelopeChecksStart(
       built.envelope,
-      boxes,
-      counts,
+      parts,
       CLEARANCE_BUDGET,
       CHECK_UNITS_PER_CALL,
     );
+    this.job = built.kernel.lastCheckJob();
     return this.explained(built, first);
   }
 
@@ -444,6 +538,17 @@ export class ClearanceEnvelopes {
         throw new Error(`unhandled clearance ${String(unhandled)}`);
       }
     }
+  }
+
+  checkJob(index = 0): number {
+    return this.job === NEVER_ASKED ? NEVER_ASKED : this.job + index;
+  }
+
+  standing(job: number, verdict: TrainClearance): TrainClearance | null {
+    const built = this.current();
+    if (!built || built.envelope === null) return null;
+    if (!built.kernel.envelopeStands(built.envelope, job)) return null;
+    return verdict.kind === "blocks" ? null : this.renamed(verdict);
   }
 
   checkInProgress(): boolean {
@@ -530,6 +635,7 @@ export class ClearanceEnvelopes {
 
   dispose(): void {
     this.release();
+    this.dropFormer();
   }
 
   private explain(built: Built, verdict: KernelClearance): TrainClearance {
@@ -565,8 +671,15 @@ export class ClearanceEnvelopes {
     this.passed = null;
     this.checking = null;
     if (!built) return;
-    freed(built);
+    this.dropFormer();
+    withoutGuideway(built);
+    this.former = built;
     this.built = null;
+  }
+
+  private dropFormer(): void {
+    if (this.former) freed(this.former);
+    this.former = null;
   }
 
   private unchangedSince(kernel: EnvelopeKernel | null, rails: RailTrack | null): boolean {
@@ -605,6 +718,7 @@ export class ClearanceEnvelopes {
     this.release();
     this.version++;
     this.built = this.build(kernel, rails, trains);
+    this.dropFormer();
     return this.built;
   }
 
@@ -661,7 +775,17 @@ export class ClearanceEnvelopes {
         });
       });
     });
-    const envelope = sections.length > 0 ? kernel.envelopeNew(guideway, sections) : null;
+    const before = this.former;
+    const envelope =
+      sections.length > 0
+        ? kernel.envelopeNew(
+            guideway,
+            sections,
+            before?.kernel === kernel && before.envelope !== null
+              ? { handle: before.envelope, jobs: this.sources.answeredJobs() }
+              : null,
+          )
+        : null;
     return {
       kernel,
       rails,

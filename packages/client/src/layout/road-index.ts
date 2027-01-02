@@ -22,7 +22,7 @@ import { BOX_FLOATS } from "../edit/local-box.ts";
 import type { PlacedModel } from "../edit/placed-chunks.ts";
 import type { Placeable } from "../edit/placeable.ts";
 import type { TurnDirection } from "../edit/turn.ts";
-import type { LayoutLink } from "./layout-link.ts";
+import { isLayoutPending, LAYOUT_PENDING, type LayoutLink } from "./layout-link.ts";
 
 export const ANY_TURN = 4;
 export const HELD_TURN = 1;
@@ -275,9 +275,14 @@ export class RoadIndex implements TopsListener {
   private world: ILayoutRoads | null = null;
   private bodies = new WeakMap<Placeable, number>();
   private readonly models = new Map<number, PlacedModel>();
+  private readonly owed = new Set<number>();
   readonly worldOf: RoadWorldOf = () => {
     if (this.world === null)
       throw new Error("the layout module isn't loaded, so roads can't be read");
+    if (this.owed.size > 0) {
+      this.finishOwed();
+      if (this.owed.size > 0) throw LAYOUT_PENDING;
+    }
     return this.world;
   };
 
@@ -304,19 +309,48 @@ export class RoadIndex implements TopsListener {
 
   placed(model: PlacedModel): void {
     this.models.set(model.id, model);
-    const world = this.world;
-    if (world === null) return;
-    const { handle, box } = model;
-    world.place(model.id, this.bodyOf(world, model.placeable), handle, box);
+    this.send(model.id);
   }
 
   removed(model: PlacedModel): void {
     this.models.delete(model.id);
-    this.world?.unplace(model.id);
+    this.send(model.id);
+  }
+
+  get hasOwed(): boolean {
+    return this.owed.size > 0;
+  }
+
+  finishOwed(): void {
+    for (const id of this.owed) {
+      this.send(id);
+    }
+  }
+
+  private send(id: number): void {
+    const world = this.world;
+    if (world === null) {
+      this.owed.delete(id);
+      return;
+    }
+    try {
+      const model = this.models.get(id);
+      if (model) {
+        const { handle, box } = model;
+        world.place(model.id, this.bodyOf(world, model.placeable), handle, box);
+      } else {
+        world.unplace(id);
+      }
+      this.owed.delete(id);
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      this.owed.add(id);
+    }
   }
 
   cleared(): void {
     this.models.clear();
+    this.owed.clear();
     this.world?.unplaceAll();
   }
 

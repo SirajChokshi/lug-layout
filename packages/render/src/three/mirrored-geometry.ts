@@ -1,4 +1,5 @@
 import { BufferAttribute, BufferGeometry } from "three/webgpu";
+import { bodyCornersOf, markBodyCorners } from "./body-corners.ts";
 
 const TRIANGLE_CORNERS = 3;
 
@@ -20,6 +21,7 @@ function twinOf(geometry: BufferGeometry): BufferGeometry {
     twin.setAttribute(name, attribute);
   }
   twin.setIndex(reversedWinding(index));
+  markBodyCorners(twin, bodyCornersOf(geometry));
   twin.boundingBox = geometry.boundingBox?.clone() ?? null;
   twin.boundingSphere = geometry.boundingSphere?.clone() ?? null;
   return twin;

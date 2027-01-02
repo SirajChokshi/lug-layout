@@ -65,6 +65,7 @@ export interface IAnnotationService extends PlacementFollower {
   remove(id: string): ReadonlyArray<Issue>;
   onEdit(listener: (change: NoteChange) => void): () => void;
   restore(state: NoteState): void;
+  republish(): void;
   check(contents: NoteContents): ReadonlyArray<Issue>;
   settled(
     notes: ReadonlyArray<NoteRecordV2>,
@@ -195,6 +196,10 @@ export class AnnotationService implements IAnnotationService {
   restore(state: NoteState): void {
     if (state === this.entries) return;
     this.entries = this.detached(state);
+    this.changed();
+  }
+
+  republish(): void {
     this.changed();
   }
 

@@ -130,9 +130,16 @@ function sampleStud(geometry: BufferGeometry, material: MeshStandardNodeMaterial
   );
 }
 
-function shaderOf({ finish, glow }: MaterialLook): string {
+function shaderOf({ alpha, finish, glow }: MaterialLook): string {
   const { metalness, roughness, clearcoat, environmentIntensity } = finishLookAt(finish);
-  return [metalness > 0, roughness !== 0, clearcoat, environmentIntensity !== 1, glow].join();
+  return [
+    alpha < OPAQUE_ALPHA,
+    metalness > 0,
+    roughness !== 0,
+    clearcoat,
+    environmentIntensity !== 1,
+    glow,
+  ].join();
 }
 
 interface GhostShaderHost {
@@ -158,6 +165,7 @@ export class GhostShaders {
   private readonly fixed = triangle(true);
   private readonly samples: Mesh[] = [];
   private readonly sampled = new Set<string>();
+  private readonly sampledFixed = new Set<boolean>();
   private readonly overlays = new Map<Camera | null, ShaderSample[]>();
   private readonly views = new Map<Camera, ViewSamples>();
   private shown: Camera | null = null;
@@ -181,8 +189,10 @@ export class GhostShaders {
       if (this.sampled.has(shader)) continue;
       this.sampled.add(shader);
       this.sample(samplePart(this.body, this.materials.instanceColored(look), true));
-      if (this.sampled.size === 1) {
-        this.sample(samplePart(this.fixed, this.materials.vertexColored(OPAQUE_ALPHA), false));
+      const glass = look.alpha < OPAQUE_ALPHA;
+      if (!this.sampledFixed.has(glass)) {
+        this.sampledFixed.add(glass);
+        this.sample(samplePart(this.fixed, this.materials.vertexColored(look.alpha), false));
       }
       this.sample(sampleStud(this.body, this.materials.basisInstanced(look)));
     }

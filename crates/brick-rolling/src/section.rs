@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LocalBox {
     pub min: [f64; 3],
@@ -40,6 +42,7 @@ pub enum SectionError {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rigid {
     boxes: Vec<LocalBox>,
+    columns: Vec<Range<usize>>,
     outline: LocalBox,
 }
 
@@ -50,11 +53,38 @@ impl Rigid {
             return Err(SectionError::BadBox);
         }
         let outline = boxes.iter().fold(first, |hull, b| hull.hull(b));
-        Ok(Rigid { boxes, outline })
+        let columns = vec![0..0; boxes.len()];
+        Ok(Rigid {
+            boxes,
+            columns,
+            outline,
+        })
     }
 
-    pub fn boxes(&self) -> &[LocalBox] {
-        &self.boxes
+    pub fn with_columns(mut self, columns: Vec<Vec<LocalBox>>) -> Result<Rigid, SectionError> {
+        let parts = self.columns.len();
+        if columns.len() != parts || !columns.iter().flatten().all(LocalBox::valid) {
+            return Err(SectionError::BadBox);
+        }
+        self.boxes.truncate(parts);
+        for (range, own) in self.columns.iter_mut().zip(columns) {
+            let from = self.boxes.len();
+            self.boxes.extend(own);
+            *range = from..self.boxes.len();
+        }
+        Ok(self)
+    }
+
+    pub fn parts(&self) -> &[LocalBox] {
+        &self.boxes[..self.columns.len()]
+    }
+
+    pub(crate) fn local(&self, at: usize) -> &LocalBox {
+        &self.boxes[at]
+    }
+
+    pub(crate) fn columns_of(&self, at: usize) -> Range<usize> {
+        self.columns.get(at).cloned().unwrap_or_default()
     }
 
     pub fn outline(&self) -> &LocalBox {

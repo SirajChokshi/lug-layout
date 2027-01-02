@@ -10,6 +10,7 @@ import { CHUNK_LDU, STUD_LDU } from "@brr/math";
 import {
   Box3,
   Color,
+  FrontSide,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
   InstancedMesh,
@@ -268,6 +269,23 @@ it("has each chunk hold the part meshes its tier draws, claiming the new lists b
   expect(listener.take()).toEqual([hold(GROWN_FAR), release(MIXED_FAR)]);
   backend.deleteChunk(1);
   expect(listener.take()).toEqual([release(GROWN_FAR)]);
+});
+
+it("holds the detailed meshes of see-through parts at every tier that draws them", () => {
+  const { backend, listener } = tieredBackend();
+  backend.setPalette({
+    ...palette(PARTS),
+    colors: plasticColors(Uint8Array.of(200, 0, 0), Uint8Array.of(TRANSLUCENT)),
+  });
+  backend.setFarStuds([]);
+  backend.forceTier("mid");
+  backend.setChunk(1, MIXED);
+  expect(listener.take()).toEqual([hold({ detailed: [0, 1, 2, 3], far: [] })]);
+  backend.forceTier("far");
+  expect(listener.take()).toEqual([
+    hold({ detailed: [0, 1], far: [] }),
+    release({ detailed: [0, 1, 2, 3], far: [] }),
+  ]);
 });
 
 it("takes a chunk's tier from the view when it is set and when the eye moves", () => {
@@ -1426,6 +1444,58 @@ it("gives a chunk the same edge ids whether its far mesh arrived before it was s
     [2048, 4096],
     [2048, 4096],
   ]);
+});
+
+function printedBackend(): ThreeSceneBackend {
+  const body = triangle(20);
+  const indices = Uint32Array.of(0, 1, 2);
+  const printed: PartAsset = {
+    ...part("printed", 20),
+    mesh: {
+      ...body,
+      groups: [
+        ...body.groups,
+        { ldrawColor: RED, indices },
+        { ldrawColor: TRANSLUCENT_RED, indices },
+      ],
+    },
+  };
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts: [printed, part("plain", 40)], studPrimitives: [stud()] },
+    colors: plasticColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, OPAQUE)),
+    ldrawColors: new Map([
+      [RED, { srgb: 0xc80000, alpha: OPAQUE }],
+      [TRANSLUCENT_RED, { srgb: 0xc80000, alpha: TRANSLUCENT }],
+    ]),
+  });
+  return backend;
+}
+
+const PRINTED_PLAIN_AND_STUD: ChunkInstances = {
+  ...partsAndStudAt(0, 0),
+  partIndex: Uint16Array.of(0, 1),
+};
+
+it.each<ChunkTier | "untiered">(["untiered", "near", "mid"])(
+  "gives a part's body and its opaque print one edge id at %s, and its see-through print, the next part and the studs their own",
+  (tier) => {
+    const backend = printedBackend();
+    if (tier !== "untiered") backend.setFarStuds([stud()]);
+    backend.setChunk(1, PRINTED_PLAIN_AND_STUD);
+
+    if (tier !== "untiered") backend.forceTier(tier);
+
+    expect(drawnEdgeIds(backend)).toEqual([2048, 2048, 4096, 6144, 8192]);
+  },
+);
+
+it("gives a held part's body and its prints one edge id", () => {
+  const backend = printedBackend();
+
+  backend.setGhost(PRINTED_PLAIN_AND_STUD);
+
+  expect(drawnEdgeIds(backend)).toEqual([2362496, 2362496, 2362496, 2364544, 2366592]);
 });
 
 const HANDED_TRANSFORMS: ReadonlyArray<ReadonlyArray<number>> = [
@@ -4456,6 +4526,19 @@ it("has a train put on the track while the 2D plan is shown cast and receive sha
   expect(shading).toEqual([[true, true]]);
 });
 
+it("casts every part's shadow from its sunlit faces, since a mid shell has no underside to cast one", () => {
+  const { backend } = shadowedBackend(TOWN_CHUNKS);
+  backend.setVehicle(0, chunkOf(0));
+  backend.renderFrame(frameStats());
+
+  const sides = new Set<number | null>();
+  backend["scene"].traverse((object) => {
+    if (!(object instanceof Mesh) || !object.castShadow) return;
+    for (const material of [object.material].flat()) sides.add(material.shadowSide);
+  });
+  expect([...sides]).toEqual([FrontSide]);
+});
+
 it("keeps a vehicle's place, turn and tilt when one of its parts gets another mesh", () => {
   const backend = untieredBackend();
   backend.setVehicle(1, chunkOf(0));
@@ -4689,6 +4772,10 @@ function chunkMeshes(backend: ThreeSceneBackend): Mesh[] {
 }
 
 function isMergedMesh(object: Object3D): boolean {
+  return isJoinedMesh(object) && materialOf(object).opacity === 1;
+}
+
+function isJoinedMesh(object: Object3D): object is Mesh {
   return object instanceof Mesh && !(object instanceof InstancedMesh || object instanceof StudMesh);
 }
 
@@ -4775,6 +4862,7 @@ function drawnKinds(meshes: ReadonlyArray<Mesh>) {
   const rows = meshes.filter((mesh) => mesh instanceof ColorIndexedMesh);
   return {
     merged: meshes.filter(isMergedMesh).length,
+    joinedGlass: meshes.filter(isJoinedMesh).filter((mesh) => materialOf(mesh).opacity < 1).length,
     plainRows: rows.filter((mesh) => !materialOf(mesh).transparent).length,
     seeThroughRows: rows.filter((mesh) => materialOf(mesh).transparent).length,
     studRows: meshes.filter((mesh) => mesh instanceof StudMesh).length,
@@ -4801,26 +4889,150 @@ function geometryBytes(geometry: BufferGeometry): number {
   );
 }
 
+const CLEAR_ROW = [
+  { shape: 0, z: 0 },
+  { shape: 1, z: 40 },
+  { shape: 0, z: 80 },
+  { shape: 1, z: 120 },
+];
+
+function clearRow(placed = CLEAR_ROW, color = SEE_THROUGH_INDEX): ChunkInstances {
+  return {
+    ...placedAlong(placed.map(({ z }) => ({ z, color }))),
+    partIndex: Uint16Array.from(placed, ({ shape }) => shape),
+    studs: NO_STUDS,
+  };
+}
+
+function joinedGlass(backend: ThreeSceneBackend): Mesh[] {
+  return chunkMeshes(backend)
+    .filter(isJoinedMesh)
+    .filter((mesh) => materialOf(mesh).opacity < 1);
+}
+
+function drawnDepths(backend: ThreeSceneBackend, mesh: Mesh, eyeZ: number): number[] {
+  const camera = new PerspectiveCamera(40, 4 / 3, 20, 100_000);
+  camera.position.set(0, EYE_DISTANCE_LDU / 4, eyeZ);
+  camera.updateMatrixWorld();
+  mesh.onBeforeRender(
+    null as unknown as Parameters<Mesh["onBeforeRender"]>[0],
+    backend["scene"],
+    camera,
+    mesh.geometry,
+    materialOf(mesh),
+    null as unknown as Parameters<Mesh["onBeforeRender"]>[5],
+  );
+  const { index } = mesh.geometry;
+  const positions = mesh.geometry.getAttribute("position");
+  return Array.from({ length: (index?.count ?? 0) / 3 }, (_, t) =>
+    positions.getZ(index?.getX(t * 3) ?? 0),
+  );
+}
+
+describe("a chunk's see-through parts", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("draws parts of two kinds that stand in turn as one mesh in the first frame, back to front from either side", () => {
+    const backend = restingBackend([part("a", 20), part("b", 30)]);
+    backend.setChunk(1, clearRow());
+    const before = drawnPartTriangles(chunkMeshes(backend));
+
+    backend.renderFrame(frameStats());
+
+    const drawn = chunkMeshes(backend);
+    const [glass] = joinedGlass(backend);
+    if (!glass) throw new Error("the see-through parts weren't joined");
+    const after = drawnPartTriangles(drawn);
+    expect(drawn).toEqual([glass]);
+    expect(after).toEqual(before);
+    expect({
+      waits: backend.needsFrame(),
+      fromFront: drawnDepths(backend, glass, EYE_DISTANCE_LDU),
+      fromBehind: drawnDepths(backend, glass, -EYE_DISTANCE_LDU),
+      fromAmong: drawnDepths(backend, glass, 60),
+    }).toEqual({
+      waits: false,
+      fromFront: [0, 40, 80, 120],
+      fromBehind: [120, 80, 40, 0],
+      fromAmong: [0, 120, 80, 40],
+    });
+  });
+
+  it("leaves a part that is alone in its transparency, and more parts than it can keep in order, in their own rows", () => {
+    const alone = restingBackend([part("a", 20), part("b", 30)]);
+    alone.setChunk(1, clearRow(CLEAR_ROW.filter(({ shape }) => shape === 0)));
+    alone.renderFrame(frameStats());
+    const crowded = restingBackend([part("a", 20), part("b", 30)]);
+    const crowd = Array.from({ length: 1_000 }, (_, i) => ({ shape: i % 2, z: i }));
+    crowded.setChunk(1, clearRow(crowd));
+    crowded.renderFrame(frameStats());
+
+    expect([alone, crowded].map((backend) => drawnKinds(chunkMeshes(backend)))).toEqual([
+      { merged: 0, joinedGlass: 0, plainRows: 0, seeThroughRows: 1, studRows: 0 },
+      { merged: 0, joinedGlass: 0, plainRows: 0, seeThroughRows: 2, studRows: 0 },
+    ]);
+  });
+
+  it("stay joined when the chunk goes from mid to near and back with the same meshes, and are joined afresh, freeing the old mesh once, when it is edited", () => {
+    const backend = restingBackend([part("a", 20), part("b", 30)]);
+    backend.setChunk(1, clearRow());
+    backend.renderFrame(frameStats());
+    const [atMid] = joinedGlass(backend);
+    if (!atMid) throw new Error("the see-through parts weren't joined");
+    const disposed = vi.fn<() => void>();
+    atMid.geometry.addEventListener("dispose", disposed);
+    backend.forceTier("near");
+    backend.renderFrame(frameStats());
+    const near = joinedGlass(backend);
+    backend.forceTier("mid");
+    backend.renderFrame(frameStats());
+    const back = joinedGlass(backend);
+    const beforeEdit = disposed.mock.calls.length;
+
+    backend.setChunk(1, clearRow(CLEAR_ROW.slice(1)));
+    const rows = drawnKinds(chunkMeshes(backend));
+    backend.renderFrame(frameStats());
+
+    const [edited] = joinedGlass(backend);
+    expect({ near, back, beforeEdit, disposed: disposed.mock.calls.length, rows }).toEqual({
+      near: [atMid],
+      back: [atMid],
+      beforeEdit: 0,
+      disposed: 1,
+      rows: { merged: 0, joinedGlass: 0, plainRows: 0, seeThroughRows: 2, studRows: 0 },
+    });
+    expect(edited && drawnDepths(backend, edited, EYE_DISTANCE_LDU)).toEqual([40, 80, 120]);
+  });
+});
+
 describe("a chunk whose rows have rested", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
   it.each<ChunkTier>(["near", "mid"])(
-    "draws its plain parts and their fixed-colour faces at %s as one mesh with the same triangles, facing, colours and outline ids, mirrored or not, and leaves its see-through parts and faces and its studs in their own rows",
+    "draws its plain parts and their fixed-colour faces at %s as one mesh with the same triangles, facing, colours and outline ids, mirrored or not, its see-through parts and faces as another, and its studs in their own rows",
     (tier) => {
       const backend = restingBackend();
       backend.forceTier(tier);
       backend.setChunk(1, handedAndSeeThroughChunk());
-      backend.renderFrame(frameStats());
       const rows = chunkMeshes(backend);
       const before = { kinds: drawnKinds(rows), triangles: drawnPartTriangles(rows) };
 
       rest(backend);
 
       expect(before.kinds.plainRows).toBeGreaterThan(1);
+      expect(before.kinds.seeThroughRows).toBeGreaterThan(1);
       const drawn = chunkMeshes(backend);
-      expect(drawnKinds(drawn)).toEqual({ ...before.kinds, merged: 1, plainRows: 0 });
+      expect(drawnKinds(drawn)).toEqual({
+        ...before.kinds,
+        merged: 1,
+        plainRows: 0,
+        joinedGlass: 1,
+        seeThroughRows: 0,
+      });
       expect(drawnPartTriangles(drawn)).toEqual(before.triangles);
     },
   );
@@ -5021,7 +5233,13 @@ describe("a chunk whose rows have rested", () => {
     const drawn = chunkMeshes(backend);
     expect(halfway).toEqual([0, 0]);
     expect(expected.kinds.merged).toBe(0);
-    expect(drawnKinds(drawn)).toEqual({ ...expected.kinds, merged: 1, plainRows: 0 });
+    expect(drawnKinds(drawn)).toEqual({
+      ...expected.kinds,
+      merged: 1,
+      plainRows: 0,
+      joinedGlass: 1,
+      seeThroughRows: 0,
+    });
     expect(drawnPartTriangles(drawn)).toEqual(expected.triangles);
   });
 
@@ -5054,41 +5272,50 @@ describe("a chunk whose rows have rested", () => {
     expect(mergedMeshes(backend)).toEqual([]);
   });
 
-  it("has its merged mesh drawn once wherever it lies, so none of its numbers stay in memory, and then only in view", () => {
+  it("has its merged mesh and its joined glass drawn once wherever they lie, so none of their vertices stay in memory, and then only in view", () => {
     const backend = restingBackend();
     backend.setChunk(1, { ...handedAndSeeThroughChunk(), originX: OUT_OF_SIGHT_LDU });
     const rowIds = chunkMeshes(backend).map(({ id }) => id);
     rest(backend);
     const [merged] = mergedMeshes(backend);
-    if (!merged) throw new Error("the chunk wasn't merged");
+    const [glass] = joinedGlass(backend);
+    if (!merged || !glass) throw new Error("the chunk wasn't merged");
     const scene: Scene = backend["scene"];
     const renderer = headlessWebGLRenderer();
-    const drawFrom = (camera: Camera, overrideMaterial: Material | null) => {
+    const drawFrom = (mesh: Mesh, camera: Camera, overrideMaterial: Material | null) => {
       const pipeline = new ChunkCullingPipeline(backend["drawnParts"]);
       const drawn = projected(pipeline, backend, camera);
       scene.overrideMaterial = overrideMaterial;
-      if (drawn.includes(merged.id)) {
-        const { geometry, material } = merged;
+      if (drawn.includes(mesh.id)) {
+        const { geometry, material } = mesh;
         if (Array.isArray(material)) throw new Error("the merged mesh draws with one material");
-        const group = merged.parent;
+        const group = mesh.parent;
         if (!(group instanceof ChunkGroup)) throw new Error("the merged mesh isn't in a chunk");
-        merged.onAfterRender(renderer, scene, camera, geometry, material, group);
+        mesh.onAfterRender(renderer, scene, camera, geometry, material, group);
       }
       scene.overrideMaterial = null;
       return {
-        merged: drawn.includes(merged.id),
+        drawn: drawn.includes(mesh.id),
         rows: drawn.filter((id) => rowIds.includes(id)).length,
-        bytes: geometryBytes(merged.geometry),
+        bytes: geometryBytes(mesh.geometry),
       };
     };
     const held = geometryBytes(merged.geometry);
+    const glassIndex = glass.geometry.index?.array.byteLength ?? 0;
 
     expect(held).toBeGreaterThan(0);
-    expect(drawFrom(lowView(), new Material())).toEqual({ merged: true, rows: 0, bytes: held });
-    expect(drawFrom(lowView(), null)).toEqual({ merged: true, rows: 0, bytes: 0 });
-    expect(drawFrom(lowView(), null)).toEqual({ merged: false, rows: 0, bytes: 0 });
-    expect(drawFrom(overheadAt(OUT_OF_SIGHT_LDU, 0), null)).toMatchObject({
-      merged: true,
+    expect(geometryBytes(glass.geometry)).toBeGreaterThan(glassIndex);
+    expect(drawFrom(merged, lowView(), new Material())).toEqual({
+      drawn: true,
+      rows: 0,
+      bytes: held,
+    });
+    expect(drawFrom(merged, lowView(), null)).toEqual({ drawn: true, rows: 0, bytes: 0 });
+    expect(drawFrom(glass, lowView(), null)).toEqual({ drawn: true, rows: 0, bytes: glassIndex });
+    expect(drawFrom(merged, lowView(), null)).toEqual({ drawn: false, rows: 0, bytes: 0 });
+    expect(drawFrom(glass, lowView(), null)).toEqual({ drawn: false, rows: 0, bytes: glassIndex });
+    expect(drawFrom(merged, overheadAt(OUT_OF_SIGHT_LDU, 0), null)).toMatchObject({
+      drawn: true,
       bytes: 0,
     });
   });
@@ -5324,10 +5551,9 @@ describe("a vehicle whose rows have rested", () => {
     vi.useRealTimers();
   });
 
-  it("draws its plain parts and their fixed-colour faces as one mesh with the same triangles, facing, colours and outline ids, and leaves its see-through parts and faces and its studs in their own rows", () => {
+  it("draws its plain parts and their fixed-colour faces as one mesh with the same triangles, facing, colours and outline ids, its see-through parts and faces as another, and its studs in their own rows", () => {
     const backend = restingBackend();
     backend.setVehicle(VEHICLE, handedAndSeeThroughChunk());
-    backend.renderFrame(frameStats());
     const rows = vehicleMeshes(backend);
     const before = { kinds: drawnKinds(rows), triangles: drawnPartTriangles(rows) };
 
@@ -5335,7 +5561,14 @@ describe("a vehicle whose rows have rested", () => {
 
     const drawn = vehicleMeshes(backend);
     expect(before.kinds.plainRows).toBeGreaterThan(1);
-    expect(drawnKinds(drawn)).toEqual({ ...before.kinds, merged: 1, plainRows: 0 });
+    expect(before.kinds.seeThroughRows).toBeGreaterThan(1);
+    expect(drawnKinds(drawn)).toEqual({
+      ...before.kinds,
+      merged: 1,
+      plainRows: 0,
+      joinedGlass: 1,
+      seeThroughRows: 0,
+    });
     expect(drawnPartTriangles(drawn)).toEqual(before.triangles);
   });
 

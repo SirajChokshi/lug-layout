@@ -37,6 +37,7 @@ export interface IEventDetails {
   edit(draft: EventDraft): EventEdit;
   onEdit(listener: (change: EventChange) => void): () => void;
   restore(event: EventRecordV2 | null): void;
+  republish(): void;
 }
 
 const ISSUE_ROOT = "event";
@@ -134,6 +135,10 @@ export class EventDetailsService implements IEventDetails {
   restore(event: EventRecordV2 | null): void {
     if (event === this.current) return;
     this.current = event;
+    this.republish();
+  }
+
+  republish(): void {
     for (const listener of this.listeners) listener();
   }
 }

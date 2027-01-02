@@ -200,12 +200,8 @@ impl PosedCells {
     }
 
     pub fn cell_boxes(&self, cell: usize, mut visit: impl FnMut(CellBox)) {
-        let (x, z) = (
-            self.cell_x[cell] * CELL_SIXTEENTHS,
-            self.cell_z[cell] * CELL_SIXTEENTHS,
-        );
-        let parts = self.parts.range(self.parts_at[cell]);
-        if parts.is_empty() {
+        if self.parts.range(self.parts_at[cell]).is_empty() {
+            let (x, z) = self.corner(cell);
             visit(CellBox {
                 plan: [x, z, x + CELL_SIXTEENTHS, z + CELL_SIXTEENTHS],
                 bottom: self.bottom_ldu[cell] * SIXTEENTHS_PER_LDU,
@@ -213,14 +209,27 @@ impl PosedCells {
             });
             return;
         }
-        for h in parts {
+        self.part_boxes(cell, |_, b| visit(b));
+    }
+
+    pub fn part_boxes(&self, cell: usize, mut visit: impl FnMut(i32, CellBox)) {
+        let (x, z) = self.corner(cell);
+        for h in self.parts.range(self.parts_at[cell]) {
             let b = turned_cell_box(self.parts.cell_box[h], self.turn);
-            visit(CellBox {
+            let own = CellBox {
                 plan: [x + b[0], z + b[1], x + b[2], z + b[3]],
                 bottom: self.parts.height_box[h][0] + self.sixteenths_up,
                 top: self.parts.height_box[h][1] + self.sixteenths_up,
-            });
+            };
+            visit(self.parts.instance[h], own);
         }
+    }
+
+    fn corner(&self, cell: usize) -> (i32, i32) {
+        (
+            self.cell_x[cell] * CELL_SIXTEENTHS,
+            self.cell_z[cell] * CELL_SIXTEENTHS,
+        )
     }
 
     pub fn slab_under(&mut self, cell_x: i32, cell_z: i32, bottom_ldu: i32) {

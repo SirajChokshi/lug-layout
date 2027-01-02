@@ -1,5 +1,6 @@
 import {
   Color,
+  FrontSide,
   InstancedMesh,
   MeshPhysicalNodeMaterial,
   MeshStandardNodeMaterial,
@@ -19,14 +20,17 @@ import {
   type UniformNode,
 } from "three/webgpu";
 import {
+  abs,
   attribute,
   colorSpaceToWorking,
+  dot,
   float,
   instanceColor,
   int,
   ivec2,
   mat3,
   mat4,
+  materialClearcoat,
   materialColor,
   materialEmissive,
   materialOpacity,
@@ -35,9 +39,12 @@ import {
   mrt,
   normalize,
   normalLocal,
+  normalView,
   positionLocal,
+  positionViewDirection,
   referenceAttribute,
   select,
+  smoothstep,
   uint,
   varying,
   vec3,
@@ -48,6 +55,7 @@ import { LookObserver, type LookInputs } from "./look-observer.ts";
 import type { TransparentInstanceOrder } from "./transparent-instance-order.ts";
 import { PALETTE_FINISHES, finishIndexOf } from "../scene-backend.ts";
 import { FINISH_LOOKS, finishLookAt, type FinishLook } from "./finish-looks.ts";
+import { glassOpacity } from "./glass-opacity.ts";
 import { hatchKept } from "./hatch.ts";
 import { STUD_BASIS_INDEX_MASK, STUD_COLOR_INDEX_SHIFT } from "./instance-page.ts";
 import { STUD_BASIS_TEXELS } from "./stud-basis-table.ts";
@@ -57,6 +65,7 @@ const M0_ROUGHNESS = 0.3;
 const PLASTIC_ROUGHNESS = 0.25;
 const PLASTIC_CLEARCOAT = 1;
 const PLASTIC_CLEARCOAT_ROUGHNESS = 0.08;
+const CLEARCOAT_FULL_FACING = 0.5;
 const BASE_LAYER_SPECULAR = 0;
 export const OPAQUE_ALPHA = 255;
 export const LOOKUP_TEXELS_PER_ROW = 1536;
@@ -91,6 +100,8 @@ export function materialLookOf(alpha: number, finish: number, glow: boolean): Ma
 export const OPAQUE_PLASTIC = materialLookOf(OPAQUE_ALPHA, finishIndexOf(undefined), false);
 
 export const EDGE_OUTPUT = "edge";
+export const OPAQUE_EDGE = 1;
+const SEE_THROUGH_EDGE = 0;
 const ID_OUTPUT = "id";
 export const MERGED_COLOR_AND_EDGE = "mergedColorAndEdge";
 const FIXED_COLOR_FLAG = 0x8000_0000;
@@ -146,9 +157,16 @@ function lookupTexel(index: Node<"uint">): Node {
   );
 }
 
-function edgeOutputOf(lookups: StudLookups, colorIndex: Node<"uint">): MRTNode {
+function edgeOutputOf(
+  lookups: StudLookups,
+  colorIndex: Node<"uint">,
+  seeThrough: boolean,
+): MRTNode {
   return mrt({
-    [EDGE_OUTPUT]: vec4(varying(lookups.linearEdgeTexture.load(lookupTexel(colorIndex)).rgb), 1),
+    [EDGE_OUTPUT]: vec4(
+      varying(lookups.linearEdgeTexture.load(lookupTexel(colorIndex)).rgb),
+      seeThrough ? SEE_THROUGH_EDGE : OPAQUE_EDGE,
+    ),
   });
 }
 
@@ -213,14 +231,16 @@ function mergedIdOutput(): MRTNode {
   return mrt({ [ID_OUTPUT]: unpackEdgeId(edgeId.toFloat(), float(0)) });
 }
 
-function mergedEdgeOutput(lookups: StudLookups): MRTNode {
+function mergedEdgeOutput(lookups: StudLookups, seeThrough: boolean): MRTNode {
   const color = mergedColor();
   const inked = select(
     isFixedColor(color),
     vec3(0, 0, 0),
     paletteColorOf(color, lookups.linearEdgeTexture),
   );
-  return mrt({ [EDGE_OUTPUT]: vec4(varying(inked), 1) });
+  return mrt({
+    [EDGE_OUTPUT]: vec4(varying(inked), seeThrough ? SEE_THROUGH_EDGE : OPAQUE_EDGE),
+  });
 }
 
 function applyMergedColor(lookups: StudLookups): void {
@@ -347,13 +367,19 @@ function sharedParameters(vertexColors: boolean, opacity: number, finish: Finish
     transparent,
     opacity,
     depthWrite: !transparent,
+    shadowSide: FrontSide,
   };
 }
+
+const CLEARCOAT_FACING_EYE = materialClearcoat.mul(
+  smoothstep(0, CLEARCOAT_FULL_FACING, abs(dot(normalView, positionViewDirection))),
+);
 
 function physicalParameters(finish: FinishLook) {
   return {
     roughness: finish.roughness ?? PLASTIC_ROUGHNESS,
     clearcoat: finish.clearcoat ? PLASTIC_CLEARCOAT : 0,
+    clearcoatNode: finish.clearcoat ? CLEARCOAT_FACING_EYE : null,
     clearcoatRoughness: PLASTIC_CLEARCOAT_ROUGHNESS,
     specularIntensity: BASE_LAYER_SPECULAR,
   };
@@ -401,7 +427,7 @@ function withLookOutputs(
   colorIndex: Node<"uint">,
   emissiveOver: EmissiveOver | null,
 ): LookMaterial {
-  material.lookOutputs = edgeOutputOf(lookups, colorIndex);
+  material.lookOutputs = edgeOutputOf(lookups, colorIndex, material.transparent);
   material.mrtNode = material.lookOutputs;
   const own = look.glow
     ? materialEmissive.add(varying(lookups.linearGlowTexture.load(lookupTexel(colorIndex)).rgb))
@@ -554,6 +580,10 @@ export class PlasticMaterials {
       this.opacityOf(alpha),
       FINISH_LOOKS.plastic,
     );
+    if (material.transparent) {
+      material.lookOutputs = mrt({ [EDGE_OUTPUT]: vec4(0, 0, 0, SEE_THROUGH_EDGE) });
+      material.mrtNode = material.lookOutputs;
+    }
     if (this.emissiveOver) material.emissiveNode = this.emissiveOver(materialEmissive);
     return this.adopt(this.fixed, alpha, material);
   }
@@ -598,7 +628,9 @@ export class PlasticMaterials {
       applyMergedColor,
     );
     withLookOutputs(material, look, this.lookups, mergedColor(), this.emissiveOver);
-    material.lookOutputs = mergedEdgeOutput(this.lookups).merge(mergedIdOutput());
+    material.lookOutputs = mergedEdgeOutput(this.lookups, material.transparent).merge(
+      mergedIdOutput(),
+    );
     material.mrtNode = material.lookOutputs;
     return this.adopt(this.merged, look.key, this.scaledByFinish(material, look));
   }
@@ -613,7 +645,10 @@ export class PlasticMaterials {
     material: LookMaterial,
   ): MeshStandardNodeMaterial {
     if (!this.hatch && !this.emissiveOver) material.watchedInputs = this.inputs;
-    if (this.hatch) material.opacityNode = materialOpacity.mul(hatchKept(this.hatch));
+    const glassAlpha = material.opacity / this.opacityScale;
+    const opacity = glassAlpha < 1 ? glassOpacity(this.opacityScale) : materialOpacity;
+    if (this.hatch) material.opacityNode = opacity.mul(hatchKept(this.hatch));
+    else if (glassAlpha < 1) material.opacityNode = opacity;
     this.applyTint(material);
     this.applyPass(material);
     this.tinted.push(material);

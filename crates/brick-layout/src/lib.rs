@@ -21,6 +21,7 @@ pub mod model_connectors;
 pub mod model_studs;
 pub mod model_volumes;
 pub mod orientation;
+pub mod part_columns;
 pub mod placed;
 pub mod plugin;
 pub mod pose;
