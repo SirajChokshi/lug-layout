@@ -47,7 +47,7 @@ describe("catalog pack", () => {
   it.each([
     [
       "isn't a pack",
-      Uint8Array.from([..."BRRGLYF1\0\0\0\0"], (c) => c.charCodeAt(0)),
+      Uint8Array.from([..."BRRGLYF2\0\0\0\0"], (c) => c.charCodeAt(0)),
       "doesn't start with BRRPACK1",
     ],
     ["is cut short", encodeCatalogPack(FILES).subarray(0, -1), "ends early"],

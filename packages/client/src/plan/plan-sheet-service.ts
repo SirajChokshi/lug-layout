@@ -17,7 +17,7 @@ import { placementIssues } from "./issue-labels.ts";
 import { shortTableTypes, tableShortText } from "./table-owned.ts";
 import { inject, injectable } from "inversify";
 import type { BillOfMaterials, IBomService, IBomSource } from "../bom/bom-service.ts";
-import type { SheetColourPatch } from "../sheets/glyph-colours.ts";
+import type { GlyphLayers, SheetColourPatch } from "../sheets/glyph-colours.ts";
 import type { NextTask } from "../sheets/next-task.ts";
 import { pdfPageProblems } from "../sheets/pdf-sheet-writer.ts";
 import { ringsBounds } from "../sheets/plan-drawing.ts";
@@ -77,10 +77,31 @@ import {
 import { notMadeRows, notMadeText } from "./plan-coverage.ts";
 import { buildableAsPlanned, planTally, waitingChecks } from "./plan-verdict.ts";
 
+export function interleavedRows(
+  rows: Pick<PlanPlacementsView, "minX" | "minY" | "minZ" | "maxX" | "maxY" | "maxZ">,
+  models: ReadonlyArray<number>,
+): ReadonlySet<number> {
+  const found = new Set<number>();
+  let near: number[] = [];
+  for (const row of models.toSorted((a, b) => rows.minX(a) - rows.minX(b))) {
+    near = near.filter((other) => rows.maxX(other) > rows.minX(row));
+    for (const other of near) {
+      const overlaps =
+        rows.minZ(row) < rows.maxZ(other) &&
+        rows.minZ(other) < rows.maxZ(row) &&
+        rows.minY(row) < rows.maxY(other) &&
+        rows.minY(other) < rows.maxY(row);
+      if (overlaps) found.add(row).add(other);
+    }
+    near.push(row);
+  }
+  return found;
+}
+
 export interface PlanSheetShapes {
   partsOf(segment: PlanRowSegment, source: number): number;
   roadwayOf(model: number): ReadonlyArray<LduRect>;
-  coloursOf(model: number): ReadonlyArray<SheetColourPatch>;
+  coloursOf(model: number, layers: GlyphLayers): ReadonlyArray<SheetColourPatch>;
   trackOutlineOf(piece: number): ReadonlyArray<OutlineRing>;
   trackNameOf(piece: number): string;
   trackRuns(pieces: ReadonlyArray<number>): Int32Array;
@@ -547,6 +568,10 @@ export class PlanSheetService implements IPlanSheetService {
     const placementOf = new Map<string, SheetPlacement>();
     const sheetNameOf = new Map<string, SheetName>();
     const underRows = plans.tablesUnder(planId, listed);
+    const interleaved = interleavedRows(
+      rows,
+      listed.filter((row) => rows.segmentOf(row) === "model"),
+    );
     listed.forEach((row, i) => {
       const segment = rows.segmentOf(row);
       const id = rows.sourceOf(row);
@@ -557,7 +582,8 @@ export class PlanSheetService implements IPlanSheetService {
         plain: rows.plainLabelOf(row),
         onSheet: `${number} · ${name}`,
       });
-      const colours = segment === "model" ? shapes.coloursOf(id) : [];
+      const colours =
+        segment === "model" ? shapes.coloursOf(id, interleaved.has(row) ? "by-height" : "one") : [];
       const tablesUnder = underRows[i] ?? [];
       const placement: SheetPlacement = {
         identity: JSON.stringify([

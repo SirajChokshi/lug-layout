@@ -36,5 +36,5 @@ export function enterShellMode(
 }
 
 export function leavePlayForTool(editor: IEditor, play: ITrainPlay): void {
-  if (editor.snapshot().mode !== "select") play.stop();
+  if (editor.snapshot().mode !== "select" && !play.puttingDown()) play.stop();
 }

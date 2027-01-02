@@ -1,14 +1,17 @@
 import type { LduRect, OutlineRing } from "@brr/domain";
 import { STUD_LDU, isRot90, rot90Cos, rot90Sin } from "@brr/math";
-import type { PlanGlyph } from "@brr/schema/bundle";
+import type { PlanGlyph, Vec3 } from "@brr/schema/bundle";
 
 const CELLS_PER_STUD = 2;
 const COVERED_SHARE = 2;
 
 export interface GlyphColourCells {
   readonly code: number;
+  readonly topLdu: number;
   readonly rects: ReadonlyArray<LduRect>;
 }
+
+export type GlyphLayers = "one" | "by-height";
 
 export interface SheetColour {
   readonly srgb: number;
@@ -16,11 +19,13 @@ export interface SheetColour {
 }
 
 export interface SheetColourPatch extends SheetColour {
+  readonly top: number;
   readonly rings: ReadonlyArray<OutlineRing>;
 }
 
 export interface GlyphPose {
   readonly x: number;
+  readonly yLdu: number;
   readonly z: number;
   readonly rot: number;
 }
@@ -29,6 +34,7 @@ interface CellRun {
   readonly start: number;
   end: number;
   readonly index: number;
+  readonly drop: number;
 }
 
 interface OpenRect {
@@ -40,23 +46,31 @@ interface OpenRect {
 class CellTally {
   private readonly indices: number[] = [];
   private readonly counts: number[] = [];
+  private readonly drops: number[] = [];
   total = 0;
 
   clear(): void {
     this.indices.length = 0;
     this.counts.length = 0;
+    this.drops.length = 0;
     this.total = 0;
   }
 
-  add(index: number, covered: number): void {
+  add(index: number, covered: number, drop: number): void {
     this.total += covered;
     const at = this.indices.indexOf(index);
     if (at < 0) {
       this.indices.push(index);
       this.counts.push(covered);
+      this.drops.push(drop);
     } else {
       this.counts[at] = (this.counts[at] ?? 0) + covered;
+      this.drops[at] = Math.min(this.drops[at] ?? 0, drop);
     }
+  }
+
+  dropOf(index: number): number {
+    return this.drops[this.indices.indexOf(index)] ?? 0;
   }
 
   majority(): number {
@@ -79,6 +93,7 @@ function cellRuns(
   cellRow: number,
   firstColumn: number,
   lastColumn: number,
+  layers: GlyphLayers,
 ): CellRun[] {
   const half =
     (cell * cell * glyph.samplesPerPixelSide * glyph.samplesPerPixelSide) / COVERED_SHARE;
@@ -94,26 +109,28 @@ function cellRuns(
       for (let x = fromX; x < toX; x++) {
         const pixel = z * glyph.width + x;
         const covered = glyph.coverage[pixel] ?? 0;
-        if (covered > 0) tally.add(glyph.colorIndex[pixel] ?? 0, covered);
+        if (covered > 0) tally.add(glyph.colorIndex[pixel] ?? 0, covered, glyph.drops[pixel] ?? 0);
       }
     }
     if (tally.total < half) continue;
     const index = tally.majority();
+    const drop = layers === "one" ? 0 : tally.dropOf(index);
     const last = runs.at(-1);
-    if (last && last.index === index && last.end === column) last.end = column + 1;
-    else runs.push({ start: column, end: column + 1, index });
+    if (last && last.index === index && last.drop === drop && last.end === column) {
+      last.end = column + 1;
+    } else runs.push({ start: column, end: column + 1, index, drop });
   }
   return runs;
 }
 
 function runKey(run: CellRun): string {
-  return `${run.start}:${run.end}:${run.index}`;
+  return `${run.start}:${run.end}:${run.index}:${run.drop}`;
 }
 
 export function glyphColourCells(
   glyph: PlanGlyph,
-  shiftX: number,
-  shiftZ: number,
+  [shiftX, shiftY, shiftZ]: Vec3,
+  layers: GlyphLayers,
 ): ReadonlyArray<GlyphColourCells> {
   if (glyph.width === 0) return [];
   const cell = Math.max(1, Math.floor(glyph.pixelsPerStud / CELLS_PER_STUD));
@@ -126,7 +143,7 @@ export function glyphColourCells(
   let open = new Map<string, OpenRect>();
   for (let row = firstRow; row <= lastRow; row++) {
     const next = new Map<string, OpenRect>();
-    for (const run of cellRuns(glyph, cell, row, firstColumn, lastColumn)) {
+    for (const run of cellRuns(glyph, cell, row, firstColumn, lastColumn, layers)) {
       const key = runKey(run);
       const extended = open.get(key);
       if (extended) {
@@ -141,23 +158,29 @@ export function glyphColourCells(
     open = next;
   }
   closed.push(...open.values());
-  const byIndex = new Map<number, LduRect[]>();
+  const patches = new Map<string, { code: number; topLdu: number; rects: LduRect[] }>();
   for (const { run, firstRow: top, lastRow: bottom } of closed) {
-    const rects = byIndex.get(run.index) ?? [];
-    rects.push({
+    const key = `${run.index}:${run.drop}`;
+    const patch = patches.get(key) ?? {
+      code: glyph.colors[run.index] ?? 0,
+      topLdu: glyph.topLdu + shiftY - run.drop,
+      rects: [],
+    };
+    patch.rects.push({
       minX: run.start * cellLdu + shiftX,
       minZ: top * cellLdu + shiftZ,
       maxX: run.end * cellLdu + shiftX,
       maxZ: (bottom + 1) * cellLdu + shiftZ,
     });
-    byIndex.set(run.index, rects);
+    patches.set(key, patch);
   }
-  return [...byIndex]
-    .map(([index, rects]) => ({
-      code: glyph.colors[index] ?? 0,
+  return [...patches.values()]
+    .map(({ code, topLdu, rects }) => ({
+      code,
+      topLdu,
       rects: rects.toSorted((a, b) => a.minZ - b.minZ || a.minX - b.minX),
     }))
-    .toSorted((a, b) => a.code - b.code);
+    .toSorted((a, b) => a.topLdu - b.topLdu || a.code - b.code);
 }
 
 function posedRing(
@@ -193,11 +216,11 @@ export function posedColourPatches(
   if (!isRot90(pose.rot)) throw new Error(`rotation ${pose.rot} is not a quarter turn 0-3`);
   const cos = rot90Cos(pose.rot);
   const sin = rot90Sin(pose.rot);
-  const patches = new Map<string, { colour: SheetColour; rings: OutlineRing[] }>();
-  for (const { code, rects } of cells) {
+  const patches = new Map<string, { colour: SheetColour; top: number; rings: OutlineRing[] }>();
+  for (const { code, topLdu, rects } of cells) {
     const colour = colourOf(code);
-    const key = `${colour.srgb}:${colour.alpha}`;
-    const patch = patches.get(key) ?? { colour, rings: [] };
+    const key = `${colour.srgb}:${colour.alpha}:${topLdu}`;
+    const patch = patches.get(key) ?? { colour, top: pose.yLdu + topLdu, rings: [] };
     for (const rect of rects) {
       const ring = posedRing(rect, pose, cos, sin, clip);
       if (ring) patch.rings.push(ring);
@@ -206,5 +229,5 @@ export function posedColourPatches(
   }
   return [...patches.values()]
     .filter((patch) => patch.rings.length > 0)
-    .map(({ colour, rings }) => ({ srgb: colour.srgb, alpha: colour.alpha, rings }));
+    .map(({ colour, top, rings }) => ({ srgb: colour.srgb, alpha: colour.alpha, top, rings }));
 }

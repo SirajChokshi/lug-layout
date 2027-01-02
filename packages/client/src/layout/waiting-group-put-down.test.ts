@@ -3,7 +3,8 @@ import { worldShards } from "@brr/schema/world";
 import { afterEach, expect, it, vi } from "vitest";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import { trackToolId } from "../edit/track-edit-session.ts";
-import { PLACEABLE_CATALOG, WORLD_SESSION } from "../tokens.ts";
+import type { PointerInput } from "../input/input-controller.ts";
+import { INPUT_CONTROLLER, PLACEABLE_CATALOG, WORLD_SESSION } from "../tokens.ts";
 import { editorOn, settle, type Wire } from "./layout-worker-boundary.test-support.ts";
 
 const SIDING = "my-arch-siding.ldr";
@@ -127,7 +128,10 @@ async function sidingWaitingBesideTrack(action: PutDown, anotherComesWhileHeld =
       editor.pasteClipboard();
     } else {
       const shards = worldShards([{ ref: item, color: 0, x: 0, z: 0, yPlates: 0, rot: 0 }], []);
-      await finished(wires, editor.holdKit("My siding", { shards, builders: [] }));
+      await finished(
+        wires,
+        editor.holdKit("My siding", { shards, builders: [] }, editor.claimHand()),
+      );
     }
     await at(AWAY_LDU, FAR_LDU);
     await at(0, 0);
@@ -298,3 +302,188 @@ it.each(PUT_DOWN)(
   },
   240_000,
 );
+
+function pointerOf(shiftKey: boolean, touch: boolean): PointerInput {
+  return {
+    pointerId: 1,
+    touch,
+    button: 0,
+    clientX: 320,
+    clientY: 240,
+    ndcX: 0,
+    ndcY: 0,
+    shiftKey,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    timeStampMs: 0,
+    view: { left: 0, top: 0, right: 640, bottom: 480 },
+  };
+}
+
+it.each([
+  { gesture: "shift-click", selected: ["model", "track"] },
+  { gesture: "tap while selecting several", selected: ["model", "track"] },
+  { gesture: "tap while selecting several behind a put-down", selected: ["track"] },
+  { gesture: "double click", selected: ["track", "track", "track"] },
+] as const)(
+  "keeps what a $gesture selects while a moved selection waits for part shapes",
+  async ({ gesture, selected }) => {
+    const { editor, backend, container, wires, gate, undoDepth } =
+      await sidingWaitingBesideTrack("move");
+    const input = container.get(INPUT_CONTROLLER);
+    const touch = gesture.startsWith("tap");
+    if (touch) input.setSelectingSeveral(true);
+    if (gesture.endsWith("put-down")) editor.chooseItem(null);
+    backend.aim(3 * STRAIGHT_LDU, 0);
+    const pointer = pointerOf(gesture === "shift-click", touch);
+    const press = (): void => {
+      input.pointerDown(pointer);
+      input.pointerUp(pointer, false);
+    };
+    press();
+    if (gesture === "double click") {
+      press();
+      input.doubleClick(pointer);
+    }
+    await settle(wires);
+    gate.open();
+    await until(wires, () => editor.snapshot().history.undoDepth > undoDepth);
+    await settle(wires);
+
+    expect(editor.snapshot().selection?.members.map(({ kind }) => kind)).toEqual(selected);
+  },
+  240_000,
+);
+
+it.each([
+  { next: "Delete", placements: 0, track: 2 },
+  { next: "Clear", placements: 1, track: 3 },
+] as const)(
+  "applies $next after a shift-click made while a moved selection waits for part shapes",
+  async ({ next, placements, track }) => {
+    const { editor, backend, container, wires, gate, undoDepth } =
+      await sidingWaitingBesideTrack("move");
+    const input = container.get(INPUT_CONTROLLER);
+    backend.aim(3 * STRAIGHT_LDU, 0);
+    const pointer = pointerOf(true, false);
+    input.pointerDown(pointer);
+    input.pointerUp(pointer, false);
+    if (next === "Clear") editor.selectPlacements([]);
+    input.keyDown({
+      key: "Delete",
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      repeat: false,
+      composing: false,
+      timeStampMs: 0,
+      focus: { kind: "layout" },
+    });
+    await settle(wires);
+    gate.open();
+    await until(wires, () => editor.snapshot().history.undoDepth > undoDepth);
+    await settle(wires);
+
+    const { selection, placements: left } = editor.snapshot();
+    expect({ selected: selection, left, laid: editor.dump().laidTrack.length }).toEqual({
+      selected: null,
+      left: placements,
+      laid: track,
+    });
+  },
+  240_000,
+);
+
+const EARLIER_PICKS = {
+  "a library model": async ({ editor, wires }: Waiting) => {
+    const picked = editor.pickLibraryModel({
+      name: "my-brick.ldr",
+      bytes: new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+    });
+    const claim = editor.claimHand();
+    expect((await finished(wires, picked)).kind).toBe("added");
+    return claim;
+  },
+  "track and a turn": async ({ editor }: Waiting) => {
+    editor.chooseItem(trackToolId("ldraw:74746"));
+    editor.rotate(0, 1);
+    expect(editor.inputWaiting()).toBe(true);
+    return editor.claimHand();
+  },
+};
+
+it.each(Object.entries(EARLIER_PICKS))(
+  "holds a kit asked for after %s while a pasted group still waits",
+  async (_name, pickThenClaim) => {
+    const waiting = await sidingWaitingBesideTrack("paste");
+    const { editor, wires, gate } = waiting;
+    const item = editor.snapshot().modelImport?.item ?? "";
+    const shards = worldShards([{ ref: item, color: 0, x: 0, z: 0, yPlates: 0, rot: 0 }], []);
+    const claim = await pickThenClaim(waiting);
+    const issues = await finished(wires, editor.holdKit("Kit", { shards, builders: [] }, claim));
+    gate.open();
+    await until(wires, () => editor.snapshot().gesture?.kind === "paste");
+    await settle(wires);
+    const { activeItem, gesture } = editor.snapshot();
+
+    expect({ issues, activeItem, carried: gesture?.kind ?? null }).toEqual({
+      issues: [],
+      activeItem: null,
+      carried: "paste",
+    });
+  },
+  120_000,
+);
+
+it("holds kits asked for while a pasted group waits in turn, before what the builder does after them", async () => {
+  const { editor, wires, gate, undoDepth } = await sidingWaitingBesideTrack("paste");
+  const item = editor.snapshot().modelImport?.item ?? "";
+  const shards = worldShards([{ ref: item, color: 0, x: 0, z: 0, yPlates: 0, rot: 0 }], []);
+  const hold = (name: string) =>
+    finished(wires, editor.holdKit(name, { shards, builders: [] }, editor.claimHand()));
+  const issues = [...(await hold("First")), ...(await hold("Second"))];
+  editor.chooseItem(null);
+  gate.open();
+  await until(wires, () => editor.snapshot().history.undoDepth > undoDepth);
+  await settle(wires);
+  const { activeItem, gesture } = editor.snapshot();
+
+  expect({ issues, activeItem, carried: gesture?.kind ?? null }).toEqual({
+    issues: [],
+    activeItem: null,
+    carried: null,
+  });
+}, 60_000);
+
+it("keeps the cue of a failed import, and of a newer pick, when a handoff waits behind a pasted group", async () => {
+  const cues: unknown[] = [];
+  for (const failed of [true, false]) {
+    const { editor, wires, gate, undoDepth } = await sidingWaitingBesideTrack("paste");
+    if (failed) {
+      await finished(
+        wires,
+        editor.importModelFile({ name: "my-broken.ldr", bytes: new TextEncoder().encode("none") }),
+      );
+    } else {
+      await finished(
+        wires,
+        editor.pickLibraryModel({
+          name: "my-brick.ldr",
+          bytes: new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+        }),
+      );
+      editor.loadingPick("Newer");
+    }
+    gate.open();
+    await until(wires, () => editor.snapshot().history.undoDepth > undoDepth);
+    await settle(wires);
+    cues.push(editor.snapshot().pickCue);
+  }
+
+  expect(cues).toEqual([
+    { name: "my-broken", failed: true },
+    { name: "Newer", failed: false },
+  ]);
+}, 60_000);

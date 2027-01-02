@@ -4,17 +4,14 @@ mod raster;
 
 use std::collections::HashMap;
 
-use crate::compile::{compile_part, CompileError, CompileOptions, RollingMode};
-use brick_extract::technic::TechnicPrimitives;
 use brick_ldraw::colors::ColourTable;
 use brick_ldraw::flatten::{StudReference, INHERIT_COLOR};
-use brick_ldraw::library::{Library, Lod};
 use brick_math::affine::Affine;
 use brick_solid::mesh::Mesh;
 
-use self::raster::{rasterize, PlanTriangles};
+use raster::{rasterize, PlanTriangles};
 
-pub const GLYPH_MAGIC: &[u8; 8] = b"BRRGLYF1";
+pub const GLYPH_MAGIC: &[u8; 8] = b"BRRGLYF2";
 pub const PIXELS_PER_STUD: u32 = 8;
 pub const SAMPLES_PER_PIXEL_SIDE: u32 = 4;
 pub const MAX_SIDE_PIXELS: u32 = 16_383;
@@ -26,9 +23,13 @@ pub struct Glyph {
     pub origin: [i32; 2],
     pub width: u32,
     pub depth: u32,
+    pub top: i32,
     pub colors: Vec<u32>,
     pub coverage: Vec<u8>,
     pub color_index: Vec<u16>,
+    pub blend_index: Vec<u16>,
+    pub blend_share: Vec<u8>,
+    pub drops: Vec<u16>,
     pub outline: Vec<Vec<[u16; 2]>>,
 }
 
@@ -76,22 +77,14 @@ pub struct StudMeshes {
 }
 
 impl StudMeshes {
-    pub fn compile<L: Library>(
-        library: &L,
+    pub fn compile<E>(
         primitives: &[String],
-        unofficial_allowlist: &[String],
-    ) -> Result<Self, CompileError> {
-        let bare = CompileOptions {
-            lod: Lod::Standard,
-            stud_primitives: Vec::new(),
-            unofficial_allowlist: unofficial_allowlist.to_vec(),
-            technic: TechnicPrimitives::default(),
-            rolling_mode: RollingMode::Skip,
-        };
+        mesh_of: impl Fn(&str) -> Result<Mesh, E>,
+    ) -> Result<Self, E> {
         let mut meshes = HashMap::new();
         for name in primitives {
             if !meshes.contains_key(name) {
-                meshes.insert(name.clone(), compile_part(library, name, &bare)?.mesh);
+                meshes.insert(name.clone(), mesh_of(name)?);
             }
         }
         Ok(StudMeshes { meshes })
@@ -139,8 +132,9 @@ impl<'a> GlyphBaker<'a> {
     pub fn model(&self, instances: &[GlyphInstance]) -> Result<Glyph, GlyphError> {
         let mut triangles = PlanTriangles::new(self.colours);
         for (owner, instance) in (0u64..).zip(instances) {
-            let body = |order| (owner << 40) | (2 * u64::from(order) + 1);
-            triangles.add(instance.mesh, instance.matrix, instance.color, body)?;
+            let body_key = |order| (owner << 40) | (2 * u64::from(order) + 1);
+            let body = triangles.place(instance.mesh, instance.matrix, instance.color)?;
+            let mut added = 0;
             for stud in instance.studs {
                 let mesh =
                     self.studs
@@ -148,13 +142,19 @@ impl<'a> GlyphBaker<'a> {
                         .ok_or_else(|| GlyphError::UnknownStud {
                             primitive: stud.primitive.clone(),
                         })?;
-                triangles.add(
+                let before = body.faces_before(stud.file_order).max(added);
+                triangles.add(&body, added..before, body_key);
+                added = before;
+                let placed = triangles.place(
                     mesh,
                     &instance.matrix.then(&stud.matrix),
                     resolve_color(stud.color, instance.color),
-                    |_| (owner << 40) | (2 * u64::from(stud.file_order)),
                 )?;
+                triangles.add(&placed, 0..placed.faces(), |_| {
+                    (owner << 40) | (2 * u64::from(stud.file_order))
+                });
             }
+            triangles.add(&body, added..body.faces(), body_key);
         }
         rasterize(triangles)
     }

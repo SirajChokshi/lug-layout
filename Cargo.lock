@@ -27,6 +27,7 @@ dependencies = [
  "brick-connect",
  "brick-extract",
  "brick-geom",
+ "brick-glyph",
  "brick-ldraw",
  "brick-math",
  "brick-outcome",
@@ -49,6 +50,7 @@ dependencies = [
  "brick-connect",
  "brick-extract",
  "brick-geom",
+ "brick-glyph",
  "brick-layout",
  "brick-layout-wasm",
  "brick-ldraw",
@@ -67,6 +69,7 @@ dependencies = [
  "brick-compile",
  "brick-connect",
  "brick-extract",
+ "brick-glyph",
  "brick-ldraw",
  "brick-math",
  "brick-outcome",
@@ -107,6 +110,17 @@ dependencies = [
  "num-bigint",
  "num-traits",
  "serde_json",
+]
+
+[[package]]
+name = "brick-glyph"
+version = "0.1.0"
+dependencies = [
+ "brick-geom",
+ "brick-ldraw",
+ "brick-math",
+ "brick-solid",
+ "rustc-hash",
 ]
 
 [[package]]

@@ -82,20 +82,20 @@ describe("LayerService", () => {
     const track = created(layers.create("Track", "parts"));
 
     const subjects = [{ kind: "lug:layer", id: String(track), name: "Track" }];
-    expect(layers.activeLayerReason()).toBeNull();
+    expect(layers.reasonOn(layers.activeLayer())).toBeNull();
     layers.setVisible(track, false);
-    expect(layers.activeLayerReason()).toEqual({
+    expect(layers.reasonOn(layers.activeLayer())).toEqual({
       code: "lug:layer-hidden",
       subjects,
       remedies: [{ code: "lug:show-layer", subjects: [] }],
     });
     layers.setLocked(track, true);
-    expect(layers.activeLayerReason()).toEqual({
+    expect(layers.reasonOn(layers.activeLayer())).toEqual({
       code: "lug:layer-locked",
       subjects,
       remedies: [{ code: "lug:unlock-layer", subjects: [] }],
     });
     expect(layers.setActiveLayer(BASE_LAYER_ID)).toEqual([]);
-    expect(layers.activeLayerReason()).toBeNull();
+    expect(layers.reasonOn(layers.activeLayer())).toBeNull();
   });
 });

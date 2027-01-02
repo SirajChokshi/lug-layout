@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod band;
+mod cell_sides;
 pub mod coaxial;
 pub mod contact;
 pub mod cover;

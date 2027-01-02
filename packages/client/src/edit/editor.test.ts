@@ -23360,7 +23360,7 @@ it("gives an official set's file the Real set match the bundle gives its model w
     file: asFile.catalog.realSetOf(file),
     picked: picked.catalog.realSetOf(pin.model.item),
     verdict: bundled?.verdict,
-  }).toEqual({ placed: true, file: bundled, picked: bundled, verdict: "buildable" });
+  }).toEqual({ placed: pin.model.item, file: bundled, picked: bundled, verdict: "buildable" });
 }, 240_000);
 
 const BOARD_LOCATION =
@@ -24594,6 +24594,7 @@ async function editorAnsweredByMessage(atOnce = false) {
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
     bound.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
     bound.rebind(LAYOUT_DRIVE).toConstantValue(worker.drive);
   });
@@ -26300,11 +26301,17 @@ function placeableField(placeable: Placeable & FileColored, field: string): unkn
     if (placeable.glyph === null) return null;
     const drawn = decodePlanGlyph(placeable.glyph);
     if (!drawn.ok) return placeable.glyph;
-    const { colors, colorIndex, ...shape } = drawn.value;
+    const { colors, colorIndex, blendIndex, blendShare, ...shape } = drawn.value;
     const tint = inheritedColorOf(placeable);
-    const pixelColors = Array.from(colorIndex, (index) => {
+    const codeOf = (index: number) => {
       const code = colors[index];
       return code === INHERIT_COLOR ? tint : code;
+    };
+    const pixelColors = Array.from(colorIndex, (index, pixel) => {
+      const color = codeOf(index);
+      const blend = codeOf(blendIndex[pixel] ?? 0);
+      const share = blend === color ? 0 : (blendShare[pixel] ?? 0);
+      return share === 0 ? [color] : [color, blend, share];
     });
     return comparable({ ...shape, pixelColors });
   }
@@ -37853,6 +37860,115 @@ it("a group drop that waits for a laid track's shape replays with the pins its l
   });
 }, 120_000);
 
+it.each([
+  { how: "dragged", next: "pick" },
+  { how: "dragged", next: "turn" },
+  { how: "pasted", next: "turn" },
+  { how: "dragged", next: "delete" },
+  { how: "dragged", next: "nudge" },
+  { how: "dragged", next: "escape" },
+  { how: "dragged", next: "undo" },
+  { how: "dragged", next: "pick through a pending worker" },
+] as const)(
+  "a $how group dropped while its pins load lands where it was dropped, and a $next pressed meanwhile comes after it",
+  async ({ how, next }) => {
+    const holder: { held: HeldConnectors | null } = { held: null };
+    const { editor, backend, frame, container } = await startPinEditor((loader) => {
+      holder.held = new HeldConnectors(loader, []);
+      return holder.held;
+    });
+    const connectors = holder.held;
+    if (!connectors) throw new Error("the editor didn't take the held connector loader");
+    if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+    const { module, grip } = await groupBesideHoleModule(editor, backend);
+    connectors.hold();
+    const depth = editor.snapshot().history.undoDepth;
+    if (how === "pasted") editor.copySelection();
+    if (how === "pasted") editor.pasteClipboard();
+    backend.aim(2000, 600);
+    if (how === "dragged") editor.selectDragStart(0, 0, false);
+    backend.aim(660, how === "dragged" ? 600 : 160);
+    if (how === "dragged") editor.selectDragMove(0, 0);
+    else editor.pointerMove(0, 0);
+    await vi.waitFor(
+      async () => {
+        await frame();
+        expect(shownHint(editor.snapshot()).detail).toContain(
+          `Finding pins to join ${PIN_HOLE_MODULE}`,
+        );
+      },
+      { timeout: 30_000 },
+    );
+    if (how === "dragged") editor.selectDragEnd(0, 0, 0);
+    else editor.click(0, 0, 0);
+    const input = container.get(INPUT_CONTROLLER);
+    const committing = editor as unknown as { commitGroup(...args: unknown[]): void };
+    const pending =
+      next === "pick through a pending worker"
+        ? vi.spyOn(committing, "commitGroup").mockImplementationOnce(() => {
+            throw LAYOUT_PENDING;
+          })
+        : null;
+    const press = {
+      pick: () => editor.chooseItem(BASEPLATE),
+      "pick through a pending worker": () => editor.chooseItem(BASEPLATE),
+      delete: () => pressKey(input, "Delete"),
+      nudge: () => pressKey(input, "ArrowRight"),
+      turn: () => pressKey(input, "r"),
+      escape: () => pressKey(input, "Escape"),
+      undo: () => pressKey(input, "z", LAYOUT_FOCUS, { ctrlKey: true }),
+    };
+    press[next]();
+    await frame();
+    const waiting = posesOf(editor);
+    const saving = editor.clicksWaiting();
+    connectors.release();
+    const steps = depth + (next === "delete" || next === "nudge" ? 2 : next === "undo" ? 0 : 1);
+    await vi.waitFor(
+      async () => {
+        await frame();
+        const { history } = editor.snapshot();
+        expect({ steps: history.undoDepth, redo: history.redo !== null }).toEqual({
+          steps,
+          redo: next === "undo",
+        });
+      },
+      { timeout: 30_000 },
+    );
+    await frame();
+    pending?.mockRestore();
+    const landed = [`${module} 0,0 y0`, `${module} 640,0 y0`, `${grip} 640,600 y0`];
+    const away = [`${module} 2000,0 y0`, `${grip} 2000,600 y0`];
+    const left = {
+      pick: landed,
+      "pick through a pending worker": landed,
+      delete: [`${module} 0,0 y0`],
+      nudge: [`${module} 0,0 y0`, `${module} 660,0 y0`, `${grip} 660,600 y0`],
+      turn: how === "pasted" ? [...landed, ...away] : landed,
+      escape: landed,
+      undo: [`${module} 0,0 y0`, ...away],
+    };
+    const poses = posesOf(editor);
+
+    expect({
+      waiting,
+      saving,
+      saved: !editor.clicksWaiting(),
+      poses: poses.filter((line) => line.startsWith(module) || line.startsWith(grip)).toSorted(),
+      pins: pinsIn(poses, module, grip),
+      held: editor.snapshot().activeItem,
+    }).toEqual({
+      waiting: [`${module} 0,0 y0`, ...away].toSorted(),
+      saving: true,
+      saved: true,
+      poses: left[next].toSorted(),
+      pins: next === "undo" ? 0 : PIN_COLUMNS.length,
+      held: next.startsWith("pick") ? BASEPLATE : null,
+    });
+  },
+  120_000,
+);
+
 it.each(["lands", "fails"] as const)(
   "a moved group keeps finding pins while the bundle's connector reads are held (%s), and the drop adds the pins only when those reads load",
   async (outcome) => {
@@ -38921,7 +39037,7 @@ it.each([
     editor.undo(0);
     editor.chooseItem(null);
     await chosen(editor, arm);
-    for (let turn = 0; turn < turns; turn++) editor.rotate(0);
+    editor.rotate(0, -1);
     await armSeated();
     editor.click(0, 0, 0);
     await turnedCopiesSettled(editor);
@@ -52585,6 +52701,233 @@ it("keeps the colour of laid track in a kit, and opens a stored world whose trac
   });
   expect(warnedStored).not.toBeNull();
   expect(unloadedWarning(editor)).toBe(warnedStored);
+}, 120_000);
+
+it("leaves in a builder's hand the track they picked up while a kit, or another builder's world file, was still opening, says that one isn't held, and holds it when it's asked for again", async () => {
+  const { editor, backend } = await storingEditor(new IDBFactory());
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  editor.chooseItem(null);
+  selectAt(editor, backend, 0, 0);
+  await editor.saveKit("Lone plate", "personal");
+  const [kit] = editor.snapshot().kits;
+  if (!kit) throw new Error("the kit wasn't listed");
+  const file = await editor.exportWorld();
+  const world = editor.snapshot().world?.name ?? "";
+  const opens = [
+    () => editor.placeKit(kit.id),
+    () => editor.addToWorld({ name: file.fileName, bytes: file.bytes }),
+  ];
+  const shown = () => {
+    const { activeItem, gesture, fileError } = editor.snapshot();
+    return { activeItem, carried: gesture?.kind ?? null, fileError };
+  };
+
+  const seen = [];
+  for (const open of opens) {
+    const opening = open();
+    editor.chooseItem(TRACK_ITEM_ID);
+    const overtaken = { opened: await opening, ...shown() };
+    const again = { opened: await open(), ...shown() };
+    editor.chooseItem(null);
+    seen.push({ overtaken, again });
+  }
+
+  expect(seen).toEqual(
+    ["placing the kit failed: Lone plate", `adding to this world failed: ${world}`].map((what) => ({
+      overtaken: {
+        opened: false,
+        activeItem: TRACK_ITEM_ID,
+        carried: null,
+        fileError: `${what}: it isn't held, because you picked something else up while it opened`,
+      },
+      again: { opened: true, activeItem: null, carried: "paste", fileError: null },
+    })),
+  );
+}, 120_000);
+
+async function lonePlateKit() {
+  const started = await editorAnsweredByMessage();
+  const { editor, backend, placeAt } = started;
+  expect(await placeAt(BASEPLATE, 0, 0)).toBe(true);
+  selectAt(editor, backend, 0, 0);
+  await workerAnswers(started);
+  await editor.saveKit("Lone plate", "personal");
+  const [kit] = editor.snapshot().kits;
+  if (!kit) throw new Error("the kit wasn't listed");
+  const { fileName, bytes } = await editor.exportWorld();
+  let clicks = 0;
+  const clickWaits = () => {
+    const { placements } = editor.snapshot();
+    backend.aim(++clicks * 64 * STUD, 0);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    expect({ waiting: editor.layoutWaiting(), placements: editor.snapshot().placements }).toEqual({
+      waiting: true,
+      placements,
+    });
+  };
+  const seen = async (opening: Promise<boolean>) => {
+    const opened = await opening;
+    expect(await workerAnswers(started)).toBe(true);
+    const { activeItem, gesture, fileError } = editor.snapshot();
+    const last = saidLast(started.container.get(OUTCOMES));
+    editor.chooseItem(null);
+    return {
+      opened,
+      hand: { activeItem, carried: gesture?.kind ?? null },
+      said: fileError ?? (last?.status === "refused" ? last.detail : null),
+      clicksLanded: editor.snapshot().placements - 1 === clicks,
+    };
+  };
+  return {
+    editor,
+    clickWaits,
+    seen,
+    placeKit: () => editor.placeKit(kit.id),
+    addToWorld: () => editor.addToWorld({ name: fileName, bytes }),
+  };
+}
+
+const HELD_AFTER_THE_CLICKS = {
+  opened: true,
+  hand: { activeItem: null, carried: "paste" },
+  said: null,
+  clicksLanded: true,
+};
+
+it("holds a kit, or another builder's world file, that a builder asks for while an earlier click, and a pick after it, still wait for the layout worker", async () => {
+  const { editor, clickWaits, seen, placeKit, addToWorld } = await lonePlateKit();
+  const afterClick = async (hold: () => Promise<unknown>, open: () => Promise<boolean>) => {
+    await hold();
+    clickWaits();
+    return seen(open());
+  };
+  const plateInHand = () => chosen(editor, BASEPLATE);
+  const trackThen = (open: () => Promise<boolean>) => () => {
+    editor.chooseItem(TRACK_ITEM_ID);
+    return open();
+  };
+
+  await plateInHand();
+  expect({
+    nothingWaiting: await seen(placeKit()),
+    plateThenKit: await afterClick(plateInHand, placeKit),
+    kitThenKit: await afterClick(placeKit, placeKit),
+    kitThenFile: await afterClick(placeKit, addToWorld),
+    plateThenTrackThenKit: await afterClick(plateInHand, trackThen(placeKit)),
+    plateThenTrackThenFile: await afterClick(plateInHand, trackThen(addToWorld)),
+    kitThenTrackThenFile: await afterClick(placeKit, trackThen(addToWorld)),
+  }).toEqual({
+    nothingWaiting: HELD_AFTER_THE_CLICKS,
+    plateThenKit: HELD_AFTER_THE_CLICKS,
+    kitThenKit: HELD_AFTER_THE_CLICKS,
+    kitThenFile: HELD_AFTER_THE_CLICKS,
+    plateThenTrackThenKit: HELD_AFTER_THE_CLICKS,
+    plateThenTrackThenFile: HELD_AFTER_THE_CLICKS,
+    kitThenTrackThenFile: HELD_AFTER_THE_CLICKS,
+  });
+}, 120_000);
+
+it("holds a world file whose builder only put down what they held while it opened", async () => {
+  const { editor, seen, addToWorld } = await lonePlateKit();
+  await chosen(editor, BASEPLATE);
+  const opening = addToWorld();
+  editor.chooseItem(null);
+
+  expect(await seen(opening)).toEqual(HELD_AFTER_THE_CLICKS);
+}, 120_000);
+
+it("holds a kit asked for while the baseplate a builder clicked down is still loading, once that plate can't be loaded", async () => {
+  const gate = heldPartConnectivity("3811");
+  const { editor, backend } = await startEditor([], gate, [], (bound) => {
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+  });
+  await placer(editor, backend)(SMALLER_BASEPLATE, 0, 0);
+  editor.chooseItem(null);
+  selectAt(editor, backend, 0, 0);
+  await editor.saveKit("Lone plate", "personal");
+  const [kit] = editor.snapshot().kits;
+  if (!kit) throw new Error("the kit wasn't listed");
+  editor.chooseItem(BASEPLATE);
+  backend.aim(1280, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  expect(editor.snapshot().queuedPlacement).not.toBeNull();
+  const opened = await editor.placeKit(kit.id);
+  gate.fail("the connection dropped");
+  await queueSettled(editor);
+
+  const { activeItem, gesture, placements } = editor.snapshot();
+  expect({ opened, activeItem, carried: gesture?.kind ?? null, placements }).toEqual({
+    opened: true,
+    activeItem: null,
+    carried: "paste",
+    placements: 1,
+  });
+}, 120_000);
+
+it("leaves in a builder's hand the track they picked after asking for a kit, though an earlier click still waited for the layout worker, and says the kit isn't held", async () => {
+  const { editor, clickWaits, seen, placeKit } = await lonePlateKit();
+  const overtaken = async (hold: () => Promise<unknown>) => {
+    await hold();
+    clickWaits();
+    const opening = placeKit();
+    editor.chooseItem(TRACK_ITEM_ID);
+    const { hand, said, clicksLanded } = await seen(opening);
+    return { hand, said, clicksLanded };
+  };
+  const kept = {
+    hand: { activeItem: TRACK_ITEM_ID, carried: null },
+    said: expect.stringMatching(
+      /Lone plate: it isn't held, because you picked something else up while it opened$/u,
+    ),
+    clicksLanded: true,
+  };
+
+  expect({
+    plateInHand: await overtaken(() => chosen(editor, BASEPLATE)),
+    kitInHand: await overtaken(placeKit),
+  }).toEqual({ plateInHand: kept, kitInHand: kept });
+}, 120_000);
+
+it("holds a world file whose builder only moved the pointer, so the model they held switched to its rest copy while it opened", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+  });
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  const suitcase = await importUserFile(
+    editor,
+    "my-suitcase.ldr",
+    new TextEncoder().encode(MY_SUITCASE_LINE),
+  );
+  const { fileName, bytes } = await editor.exportWorld();
+  await chosen(editor, suitcase);
+  backend.aim(OPEN_TABLE_X, 0);
+  editor.pointerMove(0, 0);
+  await expectWhenNotified(editor, () => expect(editor.snapshot().activeItem).not.toBe(suitcase));
+  await settledChoice(editor);
+  const rest = editor.snapshot().activeItem;
+  editor.pointerLeave();
+  await chosen(editor, suitcase);
+  const held = editor.snapshot().activeItem;
+  const opening = editor.addToWorld({ name: fileName, bytes });
+  backend.aim(OPEN_TABLE_X, 0);
+  editor.pointerMove(0, 0);
+  const moved = editor.snapshot().activeItem;
+
+  const opened = await opening;
+  const { gesture, fileError } = editor.snapshot();
+  expect({ held, moved, opened, carried: gesture?.kind ?? null, fileError }).toEqual({
+    held: suitcase,
+    moved: rest,
+    opened: true,
+    carried: "paste",
+    fileError: null,
+  });
 }, 120_000);
 
 it("refuses to ungroup a group that also holds a part this app couldn't load, so the world stays readable", async () => {
@@ -75844,7 +76187,7 @@ async function planAndSceneColours(name: string, bytes: Uint8Array) {
       drawn.add(code === INHERIT_COLOR ? sprite.inheritedColor : code);
     }
   }
-  const sheet = editor.planSheetShapes().coloursOf(ONLY_PLACED_MODEL);
+  const sheet = editor.planSheetShapes().coloursOf(ONLY_PLACED_MODEL, "one");
   const srgbOf = (code: number) =>
     Number.parseInt(colors.bundleColor(code)?.rgb.slice(1) ?? "", HEX);
   return {

@@ -29,7 +29,7 @@ export interface ILibraryPartPlacer {
   subscribe(listener: () => void): () => void;
   prepare(part: LibraryPartView, color: CatalogColorView): void;
   warm(): void;
-  place(part: LibraryPartView, color: CatalogColorView): Promise<boolean>;
+  place(part: LibraryPartView, color: CatalogColorView): Promise<string | null>;
 }
 
 const LDRAW_NAMESPACE = "ldraw:";
@@ -95,8 +95,8 @@ export class LibraryPartPlacer implements ILibraryPartPlacer {
     return () => this.listeners.delete(listener);
   }
 
-  async place(part: LibraryPartView, color: CatalogColorView): Promise<boolean> {
-    if (this.state.pending !== null) return false;
+  async place(part: LibraryPartView, color: CatalogColorView): Promise<string | null> {
+    if (this.state.pending !== null) return null;
     const target = { part: part.id, color: color.code };
     const file = libraryPartFile(part, color);
     this.set({ pending: target, refused: null });
@@ -108,7 +108,7 @@ export class LibraryPartPlacer implements ILibraryPartPlacer {
           ? { ...target, reason: outcome.reason, transient: outcome.retry !== undefined }
           : null,
     });
-    return outcome.kind === "added";
+    return outcome.kind === "added" ? outcome.item : null;
   }
 
   private set(next: LibraryPlacementView): void {

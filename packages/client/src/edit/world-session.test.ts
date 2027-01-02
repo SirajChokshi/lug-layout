@@ -414,9 +414,14 @@ class BaseplateWorld implements IEditedWorld {
     return { ok: true, value: { ...kit, laysThirdParty: false } };
   }
 
+  claimHand(): number {
+    return 1;
+  }
+
   async holdKit(
     name: string,
     { shards }: CarriedShards,
+    _claim: number,
     onHeld?: () => void,
   ): Promise<ReadonlyArray<Issue>> {
     this.heldKits.push({ name, shards });
@@ -427,11 +432,12 @@ class BaseplateWorld implements IEditedWorld {
   async holdMemberFile(
     name: string,
     carried: CarriedShards,
+    claim: number,
     _placement?: "hold" | "saved",
     onHeld?: () => void,
   ): Promise<HeldMemberFile> {
     return {
-      issues: await this.holdKit(name, carried, onHeld),
+      issues: await this.holdKit(name, carried, claim, onHeld),
       unloaded: null,
       unloadedTrack: null,
     };
@@ -8110,10 +8116,11 @@ class ModelYard extends BaseplateWorld {
   override async holdKit(
     name: string,
     carried: CarriedShards,
+    claim: number,
     onHeld?: () => void,
   ): Promise<ReadonlyArray<Issue>> {
     await this.reached("hold");
-    return super.holdKit(name, carried, onHeld);
+    return super.holdKit(name, carried, claim, onHeld);
   }
 
   override async load(
@@ -8929,10 +8936,11 @@ class DownloadingYard extends ModelYard {
   override async holdKit(
     name: string,
     carried: CarriedShards,
+    claim: number,
     onHeld?: () => void,
   ): Promise<ReadonlyArray<Issue>> {
     await this.downloading;
-    return super.holdKit(name, carried, onHeld);
+    return super.holdKit(name, carried, claim, onHeld);
   }
 
   override async partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null> {

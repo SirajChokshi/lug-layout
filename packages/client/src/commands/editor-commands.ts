@@ -282,6 +282,11 @@ const CURSOR_MOVES: ReadonlyArray<CursorMove> = [
 const CURSOR_MOVE_BY_ID: ReadonlyMap<CommandId, CursorMove> = new Map(
   CURSOR_MOVES.map((move) => [move.id, move]),
 );
+
+export function drivesKeyboardCursor(id: CommandId): boolean {
+  return id === "cursor-commit" || CURSOR_MOVE_BY_ID.has(id);
+}
+
 const HELD_PART_KEYS: ReadonlySet<CommandId> = new Set<CommandId>([
   ...CURSOR_MOVES.map(({ id }) => id),
   "rotate",
@@ -1119,6 +1124,10 @@ const NUDGE_SCREEN: Readonly<Record<NudgeId, readonly [number, number]>> = {
   "nudge-back": [0, 1],
 };
 
+export function nudgesSelection(id: CommandId): boolean {
+  return Object.hasOwn(NUDGE_SCREEN, id);
+}
+
 const PAN_STEP_PX = 120;
 const POINTER_SURFACE = new Float64Array(3);
 const ORBIT_STEP_PX = 52;
@@ -1895,6 +1904,37 @@ const TRACK_PREVIEW_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
   "select-tool",
 ]);
 
+const SELECTION_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
+  "delete",
+  "select-all",
+  "select-next",
+  "select-previous",
+  "duplicate",
+  "copy",
+  "paste",
+  "group",
+  "ungroup",
+  "rotate",
+  "rotate-back",
+]);
+
+export function commandCanWait(
+  id: CommandId,
+  snapshot: EditorSnapshot,
+  play: PlaySnapshot,
+  showcase: boolean,
+  waiting: boolean,
+): boolean {
+  return (
+    waiting &&
+    (SELECTION_COMMANDS.has(id) || drivesKeyboardCursor(id)) &&
+    !snapshot.readOnly &&
+    snapshot.status === "ready" &&
+    !showcase &&
+    !inPlay(play.status)
+  );
+}
+
 export function trackCommandCanWait(
   id: CommandId,
   snapshot: EditorSnapshot,
@@ -1955,8 +1995,7 @@ function onStud(ldu: number): number {
 }
 
 function cursorStart(editor: IEditor, camera: IEditorCamera): LatticeCell {
-  const { hover } = editor.snapshot();
-  const from = hover ?? camera.target();
+  const from = editor.pointerCell() ?? camera.target();
   return { x: onStud(from.x), z: onStud(from.z) };
 }
 
@@ -1998,8 +2037,9 @@ function followSelection(editor: IEditor, camera: IEditorCamera): void {
 }
 
 export function pickPlacement(editor: IEditor, camera: IEditorCamera, key: PlacementKey): void {
+  const waits = editor.inputWaiting();
   editor.selectPlacements([key]);
-  const box = editor.snapshot().selection?.box ?? editor.placementsBox([key]);
+  const box = (waits ? null : editor.snapshot().selection?.box) ?? editor.placementsBox([key]);
   if (box) camera.focus(box);
 }
 
