@@ -102,6 +102,7 @@ export const LAYOUT_ASK = {
   trackSnapOver: 44,
   roadCrossing: 45,
   joinedComponents: 46,
+  standsLifting: 47,
   raySeats: 49,
   groupCheck: 50,
   groupAccepts: 51,
@@ -787,6 +788,7 @@ export type LayoutReply =
       readonly lattices: Readonly<Record<string, number | null>>;
     }
   | { readonly kind: "failed"; readonly reason: string }
+  | { readonly kind: "shapesWanted"; readonly wanted: ReadonlyArray<WantedShape> }
   | {
       readonly kind: "twins";
       readonly firstShape: number;
@@ -884,6 +886,7 @@ export type EngineCall =
       readonly ticket: number;
       readonly body: number;
       readonly pose: KernelPose;
+      readonly withdrawn: Float64Array;
     }
   | {
       readonly op: "boxSeat";
@@ -972,6 +975,11 @@ export type EngineReply =
       readonly firstShape?: number;
       readonly shapes?: ShapeDefinitions | null;
     };
+
+export interface WantedShape {
+  readonly body: number;
+  readonly instance: number;
+}
 
 export interface SlantedOpening {
   readonly body: readonly [number, number] | null;

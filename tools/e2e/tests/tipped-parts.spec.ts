@@ -167,7 +167,7 @@ test("a train signal mast from the library, which lies along its length, tips up
   const tipped = await page.locator("#edit-state").getAttribute("data-held-item");
   expect(tipped).toMatch(IMPORT_REF);
   expect(tipped).not.toBe(mast.item);
-  expect(await editor.toolHud()).toContain("of custom-signal-base.ldr holds it");
+  expect(await editor.toolHud()).toContain("3 studs of custom-signal-base.ldr hold it");
   await page.mouse.click(atStand.sx, atStand.sy);
   await editor.escape();
 
@@ -249,7 +249,7 @@ test("a builder's own mast with a lamp built onto it tips upright onto the stand
   const mast = await editor.importModel(mastFile);
   expect(mast.status, mast.text).toBe("placeable");
   await holdMyMastOverTheStand(editor, page, mast.item, atStand);
-  expect(await editor.toolHud()).toContain("of custom-signal-base.ldr holds it");
+  expect(await editor.toolHud()).toContain("3 studs of custom-signal-base.ldr hold it");
   await page.mouse.click(atStand.sx, atStand.sy);
   await editor.escape();
   expect(await editor.poses()).toHaveLength(3);

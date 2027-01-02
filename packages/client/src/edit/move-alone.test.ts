@@ -186,7 +186,7 @@ it(
 
     const refused = {
       refusals: 1,
-      refusal: "Can't move it there. Nothing on On the table under the pointer",
+      refusal: "Can't move it there. Nothing on the table under the pointer",
       headline: "Can't move",
       hinted: false,
       poses: ["0,0", "40,0", "40,0", "400,0", "400,0"],

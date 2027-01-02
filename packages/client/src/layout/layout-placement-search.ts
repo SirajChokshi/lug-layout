@@ -1,4 +1,5 @@
 import {
+  type IdList,
   LAYOUT_ASK,
   LAYOUT_EDIT,
   readModelJobs,
@@ -18,6 +19,7 @@ import {
   type ModelTrackPiece,
   type OverlapHit,
   type PartInstances,
+  type PartSolid,
   type PlacementBody,
   type PlacementChoice,
   type PlacementWindow,
@@ -71,6 +73,11 @@ export interface IPlacementSearch {
   insertFixed(owner: number, model: ModelConnectors): void;
   removeFixed(owner: number): void;
   clear(): void;
+  supplyShapes(
+    body: PlacementBody,
+    parts: Float64Array,
+    solids: ReadonlyArray<readonly [number, PartSolid]>,
+  ): void;
   search(
     body: PlacementBody,
     window: PlacementWindow,
@@ -100,6 +107,7 @@ export interface IPlacementSearch {
     out: number[],
   ): number;
   bridgesChanged(): void;
+  shapesChanged(): void;
   carry(anchor: CarriedModel, members: ReadonlyArray<CarriedModel>): void;
   uncarry(): void;
   strandedByRemoval(placements: ReadonlySet<number>, overrides: StrandingOverrides): Stranding;
@@ -112,6 +120,14 @@ export interface IPlacementSearch {
     body: PlacementBody,
     pose: LatticePose,
     tableYPlates: number,
+    overlap: OverlapHit,
+  ): boolean;
+  standsLifting(
+    body: PlacementBody,
+    pose: LatticePose,
+    tableYPlates: number,
+    liftableTopLdu: number,
+    lifted: IdList,
     overlap: OverlapHit,
   ): boolean;
   revision(): number;
@@ -322,6 +338,14 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     this.edits++;
     this.link.editWords().push(owner);
     this.link.edit(LAYOUT_EDIT.removeFixed);
+  }
+
+  supplyShapes(
+    body: PlacementBody,
+    parts: Float64Array,
+    solids: ReadonlyArray<readonly [number, PartSolid]>,
+  ): void {
+    this.link.slantedParts(body, parts, solids);
   }
 
   clear(): void {
@@ -553,6 +577,11 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     this.link.edit(LAYOUT_EDIT.bridgesChanged);
   }
 
+  shapesChanged(): void {
+    this.bridgesChanged();
+    this.link.nextEpoch();
+  }
+
   strandedByRemoval(placements: ReadonlySet<number>, overrides: StrandingOverrides): Stranding {
     const words = this.link.request();
     words.ids(placements);
@@ -638,6 +667,24 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     const accepted = answer.next() === 1;
     answer.overlap(overlap);
     return accepted;
+  }
+
+  standsLifting(
+    body: PlacementBody,
+    pose: LatticePose,
+    tableYPlates: number,
+    liftableTopLdu: number,
+    lifted: IdList,
+    overlap: OverlapHit,
+  ): boolean {
+    const words = this.posed(this.bodyId(body), pose);
+    words.push(tableYPlates);
+    words.push(liftableTopLdu);
+    const answer = this.link.ask(LAYOUT_ASK.standsLifting);
+    const stands = answer.next() === 1;
+    answer.idList(lifted);
+    answer.overlap(overlap);
+    return stands;
   }
 
   revision(): number {

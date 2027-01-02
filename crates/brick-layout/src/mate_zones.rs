@@ -1,3 +1,6 @@
+use rustc_hash::FxHashSet;
+
+use crate::solid_contact::JointSpan;
 use crate::technic_fit::{
     first_other_axis, items_fit, second_other_axis, Fit, PosedItem, TechnicSet, Waiver, BOX_INTS,
 };
@@ -64,7 +67,7 @@ pub struct PosedParts<'a> {
 }
 
 impl PosedParts<'_> {
-    fn posed_box(&self, instance: i32) -> [f64; BOX_INTS] {
+    pub fn posed_box(&self, instance: i32) -> [f64; BOX_INTS] {
         let local = usize::try_from(instance)
             .ok()
             .and_then(|at| self.boxes.get(at))
@@ -109,7 +112,7 @@ fn widen(into: &mut [f64; BOX_INTS], from: &[f64; BOX_INTS]) {
     }
 }
 
-fn holds_the_line(partner: &[f64; BOX_INTS], engaged: &Engagement) -> bool {
+pub fn holds_the_line(partner: &[f64; BOX_INTS], engaged: &Engagement) -> bool {
     let along = engaged.along;
     let (u, v) = (first_other_axis(along), second_other_axis(along));
     let inside = |axis: usize, at: f64| partner[axis] <= at && at <= partner[AXES + axis];
@@ -123,7 +126,7 @@ fn within(inner: &[f64; BOX_INTS], outer: &[f64; BOX_INTS]) -> bool {
     (0..AXES).all(|k| inner[k] >= outer[k] && inner[AXES + k] <= outer[AXES + k])
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Peg {
     from: f64,
     to: f64,
@@ -133,7 +136,7 @@ struct Peg {
     z1: f64,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Rising {
     No,
     HeldMale(Peg),
@@ -146,6 +149,7 @@ struct Zone {
     own: i32,
     theirs: i32,
     cells: [i32; 4],
+    pair_cells: [i32; 4],
     waiver: Option<Waiver>,
     region: [f64; BOX_INTS],
     rising: Rising,
@@ -153,24 +157,39 @@ struct Zone {
     slanted: bool,
 }
 
-impl Zone {
-    fn cover_cells(&mut self) {
-        let r = &self.region;
-        self.cells = [
-            (r[X] / CELL_SIXTEENTHS).floor() as i32,
-            (r[Z] / CELL_SIXTEENTHS).floor() as i32,
-            (r[AXES + X] / CELL_SIXTEENTHS).ceil() as i32,
-            (r[AXES + Z] / CELL_SIXTEENTHS).ceil() as i32,
-        ];
-    }
+fn cells_under(region: &[f64; BOX_INTS]) -> [i32; 4] {
+    [
+        (region[X] / CELL_SIXTEENTHS).floor() as i32,
+        (region[Z] / CELL_SIXTEENTHS).floor() as i32,
+        (region[AXES + X] / CELL_SIXTEENTHS).ceil() as i32,
+        (region[AXES + Z] / CELL_SIXTEENTHS).ceil() as i32,
+    ]
+}
 
-    fn covers(&self, owner: i32, cell_x: i32, cell_z: i32) -> bool {
-        self.partner == owner
-            && cell_x >= self.cells[0]
-            && cell_x < self.cells[2]
-            && cell_z >= self.cells[1]
-            && cell_z < self.cells[3]
+fn cells_hold(cells: &[i32; 4], cell_x: i32, cell_z: i32) -> bool {
+    (cells[0]..cells[2]).contains(&cell_x) && (cells[1]..cells[3]).contains(&cell_z)
+}
+
+fn span_of(engaged: &Engagement) -> JointSpan {
+    let end = |along: f64| {
+        let mut point = [0.0; AXES];
+        point[engaged.along] = along / SIXTEENTHS;
+        point[first_other_axis(engaged.along)] = engaged.u / SIXTEENTHS;
+        point[second_other_axis(engaged.along)] = engaged.v / SIXTEENTHS;
+        point
+    };
+    JointSpan {
+        from: end(engaged.from),
+        to: end(engaged.to),
+        radius: engaged.radius / SIXTEENTHS,
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Pair {
+    owner: i32,
+    own: i32,
+    theirs: i32,
 }
 
 fn whole_ldu_below(sixteenths: f64) -> i32 {
@@ -245,10 +264,13 @@ pub struct MateZones {
     zone_of_joint: Vec<i32>,
     placed_boxes: Vec<[f64; BOX_INTS]>,
     waivers: Vec<Waiver>,
-    solid_verdicts: Vec<(i32, i32, i32, bool)>,
+    spans: Vec<(Pair, JointSpan)>,
+    pair_spans: Vec<JointSpan>,
+    shape_verdicts: Vec<(Pair, bool)>,
     solid_scene: Option<crate::slanted_solids::SolidScene>,
     line_trees: Vec<LineTree>,
     line_matches: Vec<usize>,
+    hang_on_order: bool,
 }
 
 fn padded(region: &mut [f64; BOX_INTS]) {
@@ -267,7 +289,9 @@ impl MateZones {
         placed: impl Fn(i32) -> Option<PosedParts<'a>>,
     ) -> usize {
         self.zones.clear();
-        self.solid_verdicts.clear();
+        self.spans.clear();
+        self.shape_verdicts.clear();
+        self.hang_on_order = false;
         self.zone_of_joint.clear();
         self.zone_of_joint.resize(joints, NO_ZONE);
         let mut region = [0.0; BOX_INTS];
@@ -346,7 +370,6 @@ impl MateZones {
     }
 
     pub fn settle_solids(&mut self, scene: Option<crate::slanted_solids::SolidScene>) {
-        self.solid_verdicts.clear();
         self.solid_scene = scene;
     }
 
@@ -395,6 +418,7 @@ impl MateZones {
                         continue;
                     }
                     padded(&mut shared);
+                    let pair_cells = cells_under(&shared);
                     self.add_zone(
                         &MateRow {
                             instance: mine,
@@ -402,12 +426,20 @@ impl MateZones {
                             ..*row
                         },
                         shared,
+                        pair_cells,
                     );
                 }
             }
             self.placed_boxes = placed_boxes;
         }
+        let pair_cells = cells_under(region);
         if let Some(engaged) = row.engaged.as_ref().filter(|engaged| !engaged.whole_parts) {
+            let pair = Pair {
+                owner: row.partner,
+                own: row.instance,
+                theirs: row.partner_instance,
+            };
+            self.spans.push((pair, span_of(engaged)));
             if !cut_to_engagement(engaged, region) {
                 return;
             }
@@ -418,56 +450,82 @@ impl MateZones {
                 if let Some(slot) = self.zone_of_joint.get_mut(joint) {
                     *slot = self.zones.len() as i32;
                 }
-                self.add_zone(row, *region);
+                self.add_zone(row, *region, pair_cells);
             }
             Some(zone) if self.zones[zone as usize].theirs == row.partner_instance => {
                 self.widen_zone(zone as usize, row, *region);
             }
-            Some(_) => self.add_zone(row, *region),
+            Some(_) => self.add_zone(row, *region, pair_cells),
         }
     }
 
-    fn add_zone(&mut self, row: &MateRow, region: [f64; BOX_INTS]) {
-        let mut zone = Zone {
+    fn add_zone(&mut self, row: &MateRow, region: [f64; BOX_INTS], pair_cells: [i32; 4]) {
+        self.zones.push(Zone {
             partner: row.partner,
             own: row.instance,
             theirs: row.partner_instance,
-            cells: [0; 4],
+            cells: cells_under(&region),
+            pair_cells,
             waiver: row.engaged.as_ref().and_then(waiver_of),
             region,
             rising: rising_of(row),
             whole: row.whole,
             slanted: row.slanted.is_some(),
-        };
-        zone.cover_cells();
-        self.zones.push(zone);
+        });
     }
 
     fn widen_zone(&mut self, z: usize, row: &MateRow, region: [f64; BOX_INTS]) {
         let zone = &mut self.zones[z];
+        let waived = row.engaged.as_ref().and_then(waiver_of).is_some();
+        self.hang_on_order |= zone.rising != rising_of(row) || zone.waiver.is_some() != waived;
         widen(&mut zone.region, &region);
-        zone.cover_cells();
+        zone.cells = cells_under(&zone.region);
         if let (Some(waiver), Some(engaged)) = (zone.waiver.as_mut(), row.engaged.as_ref()) {
             waiver.from = waiver.from.min(whole_ldu_below(engaged.from));
             waiver.to = waiver.to.max(whole_ldu_above(engaged.to));
         }
     }
 
+    pub fn hang_on_order(&self) -> bool {
+        self.hang_on_order
+    }
+
+    pub fn next_standing(&self, from: usize, gone: &FxHashSet<i32>) -> Option<usize> {
+        let left = self.zones.get(from..)?;
+        let ahead = left.iter().position(|zone| !gone.contains(&zone.partner))?;
+        Some(from + ahead)
+    }
+
     pub fn covers(&self, owner: i32, cell_x: i32, cell_z: i32) -> bool {
         self.zones
             .iter()
-            .any(|zone| zone.covers(owner, cell_x, cell_z))
+            .any(|zone| zone.partner == owner && cells_hold(&zone.pair_cells, cell_x, cell_z))
+    }
+
+    pub fn engages(&self, owner: i32, cell_x: i32, cell_z: i32) -> bool {
+        self.zones
+            .iter()
+            .any(|zone| zone.partner == owner && cells_hold(&zone.cells, cell_x, cell_z))
     }
 
     pub fn cover_rects(&self, out: &mut Vec<ZoneCover>) {
         out.clear();
-        out.extend(self.zones.iter().map(|zone| ZoneCover {
-            owner: zone.partner,
-            cell_x0: zone.cells[0],
-            cell_z0: zone.cells[1],
-            cell_x1: zone.cells[2],
-            cell_z1: zone.cells[3],
-        }));
+        let mut last = None;
+        for zone in &self.zones {
+            let cover = (zone.partner, zone.pair_cells);
+            if last == Some(cover) {
+                continue;
+            }
+            last = Some(cover);
+            let [cell_x0, cell_z0, cell_x1, cell_z1] = zone.pair_cells;
+            out.push(ZoneCover {
+                owner: zone.partner,
+                cell_x0,
+                cell_z0,
+                cell_x1,
+                cell_z1,
+            });
+        }
     }
 
     pub fn excused(
@@ -521,6 +579,29 @@ impl MateZones {
             Fit::Overlaps => false,
             Fit::NoBoreOnTheShaftsLine => contained,
         }
+    }
+
+    pub fn clear_outside_joints(
+        &mut self,
+        owner: i32,
+        own: i32,
+        theirs: i32,
+        clear: impl FnOnce(&[JointSpan]) -> bool,
+    ) -> bool {
+        let pair = Pair { owner, own, theirs };
+        if let Some(&(_, known)) = self.shape_verdicts.iter().find(|(at, _)| *at == pair) {
+            return known;
+        }
+        self.pair_spans.clear();
+        self.pair_spans.extend(
+            self.spans
+                .iter()
+                .filter(|(at, _)| *at == pair)
+                .map(|(_, span)| span),
+        );
+        let verdict = !self.pair_spans.is_empty() && clear(&self.pair_spans);
+        self.shape_verdicts.push((pair, verdict));
+        verdict
     }
 
     fn beside_rising_peg(

@@ -1087,6 +1087,7 @@ export {
   type EngineReply,
   type EditorAnswer,
   type SlantedOpening,
+  type WantedShape,
   type RoadCall,
   type LayoutAskOp,
   type LayoutEditOp,
@@ -1115,7 +1116,7 @@ export {
   type WorldBody,
   type WorldModel,
 } from "./layout/kernel-search-world.ts";
-export { ABSENT, LayoutCursor, LayoutWords } from "./layout/layout-words.ts";
+export { ABSENT, IdList, LayoutCursor, LayoutWords } from "./layout/layout-words.ts";
 export { OutlineLists, KNOWN_OUTLINE, type SharedOutline } from "./layout/shared-outlines.ts";
 export { resumableClearClosure } from "./layout/closure-factory.ts";
 export {

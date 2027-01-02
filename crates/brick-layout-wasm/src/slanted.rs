@@ -17,6 +17,7 @@ const RAW_CONNECTOR_FLOATS: usize = 9;
 const PLACED_POSE_FLOATS: usize = 7;
 const SETTLE_FLOATS: usize = 10;
 const SLANTED_PART_FLOATS: usize = 13;
+const WANTED_SHAPE_FLOATS: usize = 2;
 
 thread_local! {
     static JOINT_SCRATCH: std::cell::RefCell<
@@ -178,6 +179,18 @@ impl State {
         }
         let _ = world.load_slanted_parts(key, parts);
         0
+    }
+
+    pub fn wanted_shapes(&mut self, handle: u32) -> i32 {
+        let Some(world) = self.volumes.world_mut(handle) else {
+            return UNKNOWN_VOLUMES_WORLD;
+        };
+        self.floats.clear();
+        for wanted in world.drain_wanted_shapes() {
+            self.floats
+                .extend([wanted.body as f64, f64::from(wanted.instance)]);
+        }
+        (self.floats.len() / WANTED_SHAPE_FLOATS) as i32
     }
 
     pub fn slanted_joints(

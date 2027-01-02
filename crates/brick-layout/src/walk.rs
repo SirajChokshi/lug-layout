@@ -3,7 +3,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::bodies::BodyError;
 use crate::check::{
     CheckError, CheckOp, CheckQuery, CheckWorlds, Checked, Checker, Footing, HeldPins, PluginMate,
-    Support, NO_PLACEMENT,
+    Support, WalkExempt, NO_PLACEMENT,
 };
 use crate::ids::{PartKey, PlacementId};
 use crate::pose::LatticePose;
@@ -14,7 +14,7 @@ use crate::sparse::WalkProgress;
 use crate::turn::QuarterTurn;
 use crate::units::{PLATE_LDU, PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU, STUD_LDU, STUD_SIXTEENTHS};
 use crate::volume::{turned_cell_box, PartVisit, PosedCells, VolumePose, NO_PART_INSTANCE};
-use crate::world::{HeldPart, WorldError};
+use crate::world::{Group, HeldPart, WorldError};
 
 const TURNS: i32 = 4;
 const TURN_KEYS: u64 = 3 * TURNS as u64;
@@ -387,6 +387,7 @@ struct MemoKey {
     solver: u32,
     part: PartKey,
     revision: u32,
+    shapes: u32,
     moving: Option<i32>,
 }
 
@@ -666,6 +667,7 @@ pub struct Walker {
     memo: PoseMemo,
     memo_key: Option<MemoKey>,
     memo_withheld: FxHashSet<i32>,
+    memo_group: Group,
     held_region: Region,
     turned_region: Region,
     proposing: Region,
@@ -692,6 +694,7 @@ impl Default for Walker {
             memo: PoseMemo::default(),
             memo_key: None,
             memo_withheld: FxHashSet::default(),
+            memo_group: Group::default(),
             held_region: Region::NONE,
             turned_region: Region::NONE,
             proposing: Region::NONE,
@@ -739,8 +742,7 @@ impl Walker {
         };
         let checked = checker.check(worlds, &query, CheckOp::Cursor { support: reaches })?;
         let mated = checked.accepted && checked.votes > 0;
-        let stands = matches!(checked.support, Support::Rests | Support::RestsPressingUp);
-        if !reaches || (mated && stands) {
+        if !reaches || (mated && self.stands(worlds, &aim, window.pose, checked.support)?) {
             return Ok(Aimed {
                 step: Step::Settled,
                 checked,
@@ -760,9 +762,11 @@ impl Walker {
                 solver: aim.solver,
                 part: aim.solver_part,
                 revision: aim.revision,
+                shapes: worlds.bodies.shapes_revision(),
                 moving: aim.moving,
             },
             worlds.bodies.withheld(),
+            worlds.world.group(),
             key_count,
         );
         self.flight = Some(Flight {
@@ -903,14 +907,23 @@ impl Walker {
         self.rest_levels[usize::from(pose.turn.index()) * window.levels() as usize + level]
     }
 
-    fn prepare_memo(&mut self, key: MemoKey, withheld: &FxHashSet<i32>, count: usize) {
-        let known = self.memo_key == Some(key) && self.memo_withheld == *withheld;
+    fn prepare_memo(
+        &mut self,
+        key: MemoKey,
+        withheld: &FxHashSet<i32>,
+        group: &Group,
+        count: usize,
+    ) {
+        let known = self.memo_key == Some(key)
+            && self.memo_withheld == *withheld
+            && self.memo_group == *group;
         if known && self.memo.room_for(count) {
             return;
         }
         self.memo.reset();
         self.memo_key = Some(key);
         self.memo_withheld.clone_from(withheld);
+        self.memo_group.clone_from(group);
         self.held_region = Region::NONE;
         self.turned_region = Region::NONE;
     }
@@ -1096,22 +1109,32 @@ impl Walker {
                 self.count_level(worlds, &flight.aim, pose.turn, pose.y_plates)?;
             }
             let dense = self.memo.dense[slot];
-            let proposed = self.memo.proposed[slot];
+            let plugged = self.plugin.votes_at(pose);
+            let proposed = self.memo.proposed[slot] || plugged > 0;
             let rest_level = self.rest_level_at(&window, pose);
             if dense == 0 && !proposed && !rest_level {
                 continue;
             }
-            if self.memo.verdict[slot] == 0 {
+            let mut verdict = self.memo.verdict[slot];
+            if verdict == 0 || plugged > 0 {
                 let op = CheckOp::Walk {
-                    exemptable: proposed,
+                    exempt: if proposed {
+                        WalkExempt::Joined
+                    } else if dense > 0 {
+                        WalkExempt::Studded
+                    } else {
+                        WalkExempt::Never
+                    },
                 };
                 let checked = self.check_at(worlds, checker, &flight.aim, pose, op)?;
-                self.memo.verdict[slot] = if checked.blocked { BLOCKED } else { FREE };
+                verdict = if checked.blocked { BLOCKED } else { FREE };
+                self.memo.verdict[slot] = if plugged > 0 { 0 } else { verdict };
             }
-            if self.memo.verdict[slot] == BLOCKED {
+            if verdict == BLOCKED {
                 continue;
             }
-            let votes = dense as u32 + self.proposal_at(worlds, &flight.aim, pose, slot)?;
+            let votes =
+                dense as u32 + plugged + self.proposal_at(worlds, &flight.aim, pose, slot)?;
             if votes == 0 && !rest_level {
                 continue;
             }
@@ -1196,11 +1219,7 @@ impl Walker {
             moving: aim.moving,
             plugin_votes: 0,
             plugin_mates: self.plugin.mates_at(pose),
-            pins: if op == CheckOp::Support {
-                aim.pins
-            } else {
-                None
-            },
+            pins: None,
         };
         Ok(checker.check(worlds, &query, op)?)
     }
@@ -1213,11 +1232,22 @@ impl Walker {
         pose: LatticePose,
     ) -> Result<Option<u32>, WalkError> {
         let checked = self.check_at(worlds, checker, aim, pose, CheckOp::Support)?;
-        let carried = match checked.support {
-            Support::Hangs => self.rests_loose_at(worlds, aim, pose)?,
-            support => support == Support::Rests,
-        };
+        let carried = checked.support != Support::RestsPressingUp
+            && self.stands(worlds, aim, pose, checked.support)?;
         Ok(carried.then_some(checked.joints))
+    }
+
+    fn stands(
+        &mut self,
+        worlds: &mut CheckWorlds<'_>,
+        aim: &Aim,
+        pose: LatticePose,
+        support: Support,
+    ) -> Result<bool, WalkError> {
+        match support {
+            Support::Rests | Support::RestsPressingUp => Ok(true),
+            Support::Hangs => self.rests_loose_at(worlds, aim, pose),
+        }
     }
 
     fn rests_loose_at(
@@ -1246,8 +1276,7 @@ impl Walker {
         if self.memo.proposal[slot] == UNKNOWN {
             let votes = worlds
                 .solver
-                .votes(aim.solver_part, pose, Votes::Proposed)?
-                + self.plugin.votes_at(pose);
+                .votes(aim.solver_part, pose, Votes::Proposed)?;
             self.memo.proposal[slot] = votes as i32;
         }
         Ok(self.memo.proposal[slot] as u32)

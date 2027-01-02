@@ -150,7 +150,8 @@ fn crosses_the_faces_that_comparing_every_pair_crosses() {
                 &kept,
                 &moved,
                 &boxes,
-                &blocks
+                &blocks,
+                None
             ),
             expected,
             "seed {seed}"

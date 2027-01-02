@@ -58,6 +58,7 @@ import { FINISH_LOOKS, finishLookAt, type FinishLook } from "./finish-looks.ts";
 import { glassOpacity } from "./glass-opacity.ts";
 import { hatchKept } from "./hatch.ts";
 import { STUD_BASIS_INDEX_MASK, STUD_COLOR_INDEX_SHIFT } from "./instance-page.ts";
+import type { RowInView } from "./row-cells.ts";
 import { STUD_BASIS_TEXELS } from "./stud-basis-table.ts";
 import { studDetailAt } from "./stud-detail.ts";
 
@@ -107,9 +108,11 @@ export const MERGED_COLOR_AND_EDGE = "mergedColorAndEdge";
 const FIXED_COLOR_FLAG = 0x8000_0000;
 const INSTANCE_COLOR_INDEX = "instanceColorIndex";
 
-export class ColorIndexedMesh extends InstancedMesh {
+export class ColorIndexedMesh extends InstancedMesh<BufferGeometry, Material> {
   [INSTANCE_COLOR_INDEX]: InstancedBufferAttribute;
   transparentOrder: TransparentInstanceOrder | null = null;
+  inView: RowInView | null = null;
+  sharesEdgeId = false;
 
   constructor(
     geometry: BufferGeometry,
@@ -127,6 +130,7 @@ export class ColorIndexedMesh extends InstancedMesh {
 
   override dispose(): void {
     super.dispose();
+    this.inView?.dispose();
     this[INSTANCE_COLOR_INDEX].dispose();
   }
 }
@@ -437,6 +441,14 @@ function withLookOutputs(
   return material;
 }
 
+function shareShader(material: LookMaterial, alike: MeshStandardNodeMaterial): void {
+  material.colorNode = alike.colorNode;
+  material.emissiveNode = alike.emissiveNode;
+  material.opacityNode = alike.opacityNode;
+  material.mrtNode = alike.mrtNode;
+  material.lookOutputs = alike.mrtNode;
+}
+
 export interface MaterialTint {
   readonly color: number;
   readonly emissive: number;
@@ -475,8 +487,8 @@ export class PlasticMaterials {
   private shownLinear: LinearTint = linearTintOf(UNTINTED);
   private environment: SceneEnvironment | null = null;
   private readonly environmentScaled = new Map<MeshStandardNodeMaterial, number>();
-  private inTransparentPass = false;
   private readonly inputs: LookInputs;
+  private alike: PlasticMaterials | null = null;
 
   constructor(
     private readonly plastic: boolean,
@@ -486,6 +498,13 @@ export class PlasticMaterials {
     private readonly emissiveOver: EmissiveOver | null = null,
   ) {
     this.inputs = inputsOf(lookups);
+  }
+
+  sharingShaders(): PlasticMaterials {
+    const { plastic, opacityScale, lookups, hatch, emissiveOver } = this;
+    const shared = new PlasticMaterials(plastic, opacityScale, lookups, hatch, emissiveOver);
+    shared.alike = this;
+    return shared;
   }
 
   get tint(): MaterialTint {
@@ -523,21 +542,6 @@ export class PlasticMaterials {
     material.needsUpdate = true;
   }
 
-  drawInTransparentPass(shown: boolean): void {
-    if (shown === this.inTransparentPass) return;
-    this.inTransparentPass = shown;
-    for (const cache of [this.instanced, this.fixed, this.basis, this.merged]) {
-      for (const material of cache.values()) this.applyPass(material);
-    }
-  }
-
-  private applyPass(material: MeshStandardNodeMaterial): void {
-    const transparent = this.inTransparentPass || material.opacity < 1;
-    if (material.transparent === transparent) return;
-    material.transparent = transparent;
-    material.needsUpdate = true;
-  }
-
   private applyTint(material: MeshStandardNodeMaterial): void {
     material.color.copy(this.shownLinear.color);
     material.emissive.copy(this.shownLinear.emissive);
@@ -566,6 +570,7 @@ export class PlasticMaterials {
         ),
         look,
       ),
+      this.alike?.instanceColored(look),
     );
   }
 
@@ -585,7 +590,7 @@ export class PlasticMaterials {
       material.mrtNode = material.lookOutputs;
     }
     if (this.emissiveOver) material.emissiveNode = this.emissiveOver(materialEmissive);
-    return this.adopt(this.fixed, alpha, material);
+    return this.adopt(this.fixed, alpha, material, this.alike?.vertexColored(alpha));
   }
 
   basisInstanced(look: MaterialLook): MeshStandardNodeMaterial {
@@ -612,6 +617,7 @@ export class PlasticMaterials {
         ),
         look,
       ),
+      this.alike?.basisInstanced(look),
     );
   }
 
@@ -632,7 +638,12 @@ export class PlasticMaterials {
       mergedIdOutput(),
     );
     material.mrtNode = material.lookOutputs;
-    return this.adopt(this.merged, look.key, this.scaledByFinish(material, look));
+    return this.adopt(
+      this.merged,
+      look.key,
+      this.scaledByFinish(material, look),
+      this.alike?.mergedRows(look),
+    );
   }
 
   private opacityOf(alpha: number): number {
@@ -643,14 +654,15 @@ export class PlasticMaterials {
     cache: Map<number, MeshStandardNodeMaterial>,
     key: number,
     material: LookMaterial,
+    alike: MeshStandardNodeMaterial | undefined,
   ): MeshStandardNodeMaterial {
     if (!this.hatch && !this.emissiveOver) material.watchedInputs = this.inputs;
     const glassAlpha = material.opacity / this.opacityScale;
     const opacity = glassAlpha < 1 ? glassOpacity(this.opacityScale) : materialOpacity;
     if (this.hatch) material.opacityNode = opacity.mul(hatchKept(this.hatch));
     else if (glassAlpha < 1) material.opacityNode = opacity;
+    if (alike) shareShader(material, alike);
     this.applyTint(material);
-    this.applyPass(material);
     this.tinted.push(material);
     cache.set(key, material);
     return material;

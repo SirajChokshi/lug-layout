@@ -458,6 +458,12 @@ pub extern "C" fn brr_layout_slanted_body(
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_wanted_shapes(handle: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.wanted_shapes(handle))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_ray_seats(load: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.ray_seats(load))
 }

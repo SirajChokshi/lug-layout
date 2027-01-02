@@ -157,6 +157,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
       | "renderFrame"
       | "waitForGpu"
       | "needsFrameAfterMerging"
+      | "prepareAtRest"
     >,
     @inject(EDITOR_CAMERA) private readonly camera: Pick<IEditorCamera, "frame" | "resize">,
     @inject(WORLD_SESSION) private readonly session: Pick<IWorldSession, "pollCamera">,
@@ -328,6 +329,8 @@ export class EditorFrameLoop implements IEditorFrameLoop {
       if (awaitsGpu || (!heldTimed && this.needsFrame() && !this.holdingRender(startMs))) {
         this.backend.renderFrame(this.frameStats);
         this.rendered++;
+      } else if (!heldTimed) {
+        this.backend.prepareAtRest?.();
       }
       this.frameWork?.(startMs);
       if (awaitsGpu) {

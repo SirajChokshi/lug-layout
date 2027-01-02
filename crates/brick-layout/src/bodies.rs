@@ -8,6 +8,8 @@ use crate::check::PluginMate;
 use crate::mate_zones::{MateRow, MateZones, PosedParts};
 use crate::part_columns::{column_boxes, PartBox};
 use crate::slanted::{slanted_mates, SeatPose, SlantedConnector};
+use crate::slanted_solids::world_matrix;
+use crate::solid_contact::JointSpan;
 use crate::stud_clearance::{clear_or_mated, BodyConnectors, PosedStuds, StudError, StudSolids};
 use crate::stud_lattice::MateClassTable;
 use crate::technic_fit::{TechnicError, TechnicSet, BOX_INTS};
@@ -16,6 +18,8 @@ use crate::volume::{
     posed_cell, unposed_cell, Exemptions, Ignore, LocalVolumes, OverlapHit, PartPair, PosedCells,
     VolumeError, VolumePose, VolumeWorld, NO_OVERLAP,
 };
+
+mod blockers;
 
 const CELL_SIXTEENTHS: i32 = STUD_LDU * SIXTEENTHS_PER_LDU;
 
@@ -192,11 +196,88 @@ pub struct BodyWorld {
     held_as: Option<(u64, VolumePose)>,
     studs: PosedCells,
     studs_as: Option<(u64, VolumePose)>,
-    grids: FxHashMap<u64, Option<CellGrid>>,
+    grids: FxHashMap<u64, Option<Rc<CellGrid>>>,
     sequence: u64,
     slanted: FxHashMap<u64, SlantedBody>,
-    slanted_parts: FxHashMap<u64, Rc<Vec<crate::slanted_solids::SlantedPart>>>,
+    slanted_parts: PartShapes,
     solids: Option<Rc<std::cell::RefCell<crate::solid_contact::SolidTable>>>,
+    shapes: ShapeRequests,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WantedShape {
+    pub body: u64,
+    pub instance: i32,
+}
+
+#[derive(Default)]
+struct ShapeRequests {
+    asked: FxHashSet<WantedShape>,
+    wanted: Vec<WantedShape>,
+    revision: u32,
+}
+
+type PartShapes = FxHashMap<u64, Rc<Vec<crate::slanted_solids::SlantedPart>>>;
+
+struct JoinedShapes<'a> {
+    solids: Option<&'a Rc<std::cell::RefCell<crate::solid_contact::SolidTable>>>,
+    parts: &'a PartShapes,
+    held: HeldBody,
+    requests: &'a mut ShapeRequests,
+}
+
+impl JoinedShapes<'_> {
+    fn part(&mut self, body: u64, instance: i32) -> Option<crate::slanted_solids::SlantedPart> {
+        let at = usize::try_from(instance).ok()?;
+        let part = self.parts.get(&body).and_then(|parts| parts.get(at));
+        let ready = part.filter(|part| {
+            self.solids
+                .is_some_and(|solids| solids.borrow().holds(part.part as usize))
+        });
+        let wanted = WantedShape { body, instance };
+        if ready.is_none() && self.requests.asked.insert(wanted) {
+            self.requests.wanted.push(wanted);
+        }
+        ready.copied()
+    }
+
+    fn excuses(
+        &mut self,
+        zones: &mut MateZones,
+        [cell_x, cell_z]: [i32; 2],
+        pair: &PartPair,
+        own: PosedParts<'_>,
+        other: &Placed,
+    ) -> bool {
+        let (owner, mine, theirs) = (pair.owner, pair.held_instance, pair.placed_instance);
+        (zones.engages(owner, cell_x, cell_z)
+            && zones.excused(
+                owner,
+                mine,
+                theirs,
+                &region_of(cell_x, cell_z, pair),
+                own,
+                other.body.parts(other.pose),
+            ))
+            || zones.clear_outside_joints(owner, mine, theirs, |joints| {
+                self.clear(pair, other, joints)
+            })
+    }
+
+    fn clear(&mut self, pair: &PartPair, other: &Placed, joints: &[JointSpan]) -> bool {
+        let own = self.part(self.held.body, pair.held_instance);
+        let theirs = self.part(other.key, pair.placed_instance);
+        let (Some(own), Some(theirs), Some(solids)) = (own, theirs, self.solids) else {
+            return false;
+        };
+        solids.borrow_mut().cross_outside(
+            own.part as usize,
+            &world_matrix(self.held.pose, &own),
+            theirs.part as usize,
+            &world_matrix(other.pose, &theirs),
+            joints,
+        ) == Some(false)
+    }
 }
 
 struct SlantedBody {
@@ -256,6 +337,8 @@ impl BodyWorld {
         self.bodies.remove(&key);
         self.slanted.remove(&key);
         self.slanted_parts.remove(&key);
+        self.shapes.asked.retain(|wanted| wanted.body != key);
+        self.shapes.wanted.retain(|wanted| wanted.body != key);
         self.reach.unload(key);
     }
 
@@ -300,6 +383,7 @@ impl BodyWorld {
     ) -> Result<(), BodyError> {
         self.body(key)?;
         self.slanted_parts.insert(key, Rc::new(parts));
+        self.shapes.revision = self.shapes.revision.wrapping_add(1);
         Ok(())
     }
 
@@ -308,6 +392,14 @@ impl BodyWorld {
         solids: Rc<std::cell::RefCell<crate::solid_contact::SolidTable>>,
     ) {
         self.solids = Some(solids);
+    }
+
+    pub fn shapes_revision(&self) -> u32 {
+        self.shapes.revision
+    }
+
+    pub fn drain_wanted_shapes(&mut self) -> std::vec::Drain<'_, WantedShape> {
+        self.shapes.wanted.drain(..)
     }
 
     pub fn slanted_mates(
@@ -380,10 +472,11 @@ impl BodyWorld {
             rot: pose.rot,
         };
         let held_pose = seat(held.pose);
+        let withheld = &self.exemptions.withheld;
         let mut posed_held = false;
         POSED_HELD.with_borrow_mut(|held_posed| {
             for (owner, other) in &self.placed {
-                if moving == Some(*owner) {
+                if moving == Some(*owner) || withheld.contains(owner) {
                     continue;
                 }
                 let Some(placed_grid) = other.slanted_world.as_ref() else {
@@ -710,6 +803,15 @@ impl BodyWorld {
         Ok(())
     }
 
+    fn grid_of(&mut self, volumes: u64) -> Option<Rc<CellGrid>> {
+        let world = &self.volumes;
+        let grid = self.grids.entry(volumes).or_insert_with(|| {
+            let local = world.volumes(volumes)?;
+            CellGrid::of(local).map(Rc::new)
+        });
+        grid.clone()
+    }
+
     pub fn first_overlapping_cell(
         &mut self,
         volumes: u64,
@@ -720,19 +822,15 @@ impl BodyWorld {
     ) -> Result<i32, BodyError> {
         self.pose_held(volumes, pose)?;
         self.exemptions.moving = moving;
+        let Some(grid) = self.grid_of(volumes) else {
+            return Ok(NO_OVERLAP);
+        };
         let BodyWorld {
             volumes: world,
             held,
             exemptions,
-            grids,
             ..
         } = self;
-        let grid = grids
-            .entry(volumes)
-            .or_insert_with(|| world.volumes(volumes).and_then(CellGrid::of));
-        let Some(grid) = grid.as_ref() else {
-            return Ok(NO_OVERLAP);
-        };
         let (ax, az) = posed_cell(grid.min[0], grid.min[1], pose);
         let (bx, bz) = posed_cell(grid.max[0], grid.max[1], pose);
         let extent = [ax.min(bx), az.min(bz), ax.max(bx), az.max(bz)];
@@ -794,7 +892,7 @@ impl BodyWorld {
         pose: VolumePose,
         moving: Option<i32>,
         hints: &[i32],
-    ) -> Result<bool, BodyError> {
+    ) -> Result<Option<OverlapHit>, BodyError> {
         self.pose_held(volumes, pose)?;
         self.exemptions.moving = moving;
         let BodyWorld {
@@ -805,11 +903,12 @@ impl BodyWorld {
         } = self;
         let mut ignore = Ignore::Bystanders(exemptions);
         let mut hit = OverlapHit::default();
-        Ok(hints.iter().any(|&cell| {
+        let found = hints.iter().any(|&cell| {
             usize::try_from(cell).is_ok_and(|cell| {
                 cell < held.count() && world.index.overlaps_at(held, cell, &mut ignore, &mut hit)
             })
-        }))
+        });
+        Ok(found.then_some(hit))
     }
 
     pub fn first_overlap_at(
@@ -835,6 +934,12 @@ impl BodyWorld {
             &mut ignore,
             out,
         ))
+    }
+
+    pub fn placed_part_box(&self, owner: i32, instance: i32) -> Option<[f64; BOX_INTS]> {
+        self.placed
+            .get(&owner)
+            .map(|other| other.body.parts(other.pose).posed_box(instance))
     }
 
     pub fn collect_zones(
@@ -915,56 +1020,64 @@ impl BodyWorld {
     ) -> Result<i32, BodyError> {
         let body = self.body(held.body)?;
         self.pose_held(body.volumes, held.pose)?;
-        let BodyWorld {
-            volumes,
-            placed,
-            zones,
-            exemptions,
-            held: cells,
-            ..
-        } = self;
-        exemptions.moving = moving;
-        exemptions.deferred.clear();
-        let uncovered = volumes.index.first_overlap_from(
-            cells,
-            &mut Ignore::Exempt(exemptions),
+        self.exemptions.moving = moving;
+        self.exemptions.deferred.clear();
+        let uncovered = self.volumes.index.first_overlap_from(
+            &self.held,
+            &mut Ignore::Exempt(&mut self.exemptions),
             out,
             NO_OVERLAP,
         );
         if uncovered != NO_OVERLAP {
             return Ok(uncovered);
         }
-        let own = body.parts(held.pose);
-        for deferred in &exemptions.deferred {
-            let Some(other) = placed.get(&deferred.owner) else {
-                return Err(BodyError::Unplaced(deferred.owner));
-            };
-            let theirs = other.body.parts(other.pose);
-            let (cell_x, cell_z) = (deferred.cell_x, deferred.cell_z);
-            let found = volumes.index.first_unexcused(
-                [cell_x, cell_z],
-                cells,
-                deferred.held_cell as usize,
-                |owner| owner != deferred.owner,
-                |pair| {
-                    zones.excused(
-                        pair.owner,
-                        pair.held_instance,
-                        pair.placed_instance,
-                        &region_of(cell_x, cell_z, pair),
-                        own,
-                        theirs,
-                    )
-                },
-                out,
-            );
-            if found {
-                out.cell_x = cell_x;
-                out.cell_z = cell_z;
-                return Ok(deferred.held_cell);
+        for k in 0..self.exemptions.deferred.len() {
+            if let Some(held_cell) = self.deferred_blocks(&body, held, k, out)? {
+                return Ok(held_cell);
             }
         }
         Ok(NO_OVERLAP)
+    }
+
+    fn deferred_blocks(
+        &mut self,
+        body: &Body,
+        held: HeldBody,
+        k: usize,
+        out: &mut OverlapHit,
+    ) -> Result<Option<i32>, BodyError> {
+        let Some(&deferred) = self.exemptions.deferred.get(k) else {
+            return Ok(None);
+        };
+        if self.exemptions.bystands(deferred.owner) {
+            return Ok(None);
+        }
+        let Some(other) = self.placed.get(&deferred.owner) else {
+            return Err(BodyError::Unplaced(deferred.owner));
+        };
+        let mut joined = JoinedShapes {
+            solids: self.solids.as_ref(),
+            parts: &self.slanted_parts,
+            held,
+            requests: &mut self.shapes,
+        };
+        let own = body.parts(held.pose);
+        let (cell_x, cell_z) = (deferred.cell_x, deferred.cell_z);
+        let zones = &mut self.zones;
+        let found = self.volumes.index.first_unexcused(
+            [cell_x, cell_z],
+            &self.held,
+            deferred.held_cell as usize,
+            |owner| owner != deferred.owner,
+            |pair| joined.excuses(zones, [cell_x, cell_z], pair, own, other),
+            out,
+        );
+        if !found {
+            return Ok(None);
+        }
+        out.cell_x = cell_x;
+        out.cell_z = cell_z;
+        Ok(Some(deferred.held_cell))
     }
 
     pub fn name_blocker(
@@ -982,7 +1095,7 @@ impl BodyWorld {
         }
         let (cell_x, cell_z) = (hit.cell_x, hit.cell_z);
         if zoned && self.zones.covers(hit.owner, cell_x, cell_z) {
-            self.least_overlap_at(&body, held.pose, held_cell, hit);
+            self.least_overlap_at(&body, held, held_cell, hit);
             return Ok(());
         }
         let BodyWorld {
@@ -1015,7 +1128,7 @@ impl BodyWorld {
     fn least_overlap_at(
         &mut self,
         body: &Body,
-        pose: VolumePose,
+        held: HeldBody,
         held_cell: usize,
         hit: &mut OverlapHit,
     ) {
@@ -1025,10 +1138,19 @@ impl BodyWorld {
             zones,
             exemptions,
             held: cells,
+            solids,
+            slanted_parts,
+            shapes,
             ..
         } = self;
+        let mut joined = JoinedShapes {
+            solids: solids.as_ref(),
+            parts: slanted_parts,
+            held,
+            requests: shapes,
+        };
         let order = Order(placed);
-        let own = body.parts(pose);
+        let own = body.parts(held.pose);
         let (cell_x, cell_z) = (hit.cell_x, hit.cell_z);
         let mut tested = None;
         loop {
@@ -1038,7 +1160,7 @@ impl BodyWorld {
                     continue;
                 }
                 let owner = deferred.owner;
-                if !order.ahead(owner, hit.owner) {
+                if exemptions.bystands(owner) || !order.ahead(owner, hit.owner) {
                     continue;
                 }
                 if tested.is_some_and(|tested| !order.precedes(tested, owner)) {
@@ -1054,23 +1176,13 @@ impl BodyWorld {
             let Some(other) = placed.get(&owner) else {
                 return;
             };
-            let theirs = other.body.parts(other.pose);
             let mut rival = OverlapHit::default();
             let found = volumes.index.first_unexcused(
                 [cell_x, cell_z],
                 cells,
                 held_cell,
                 |candidate| candidate != owner,
-                |pair| {
-                    zones.excused(
-                        pair.owner,
-                        pair.held_instance,
-                        pair.placed_instance,
-                        &region_of(cell_x, cell_z, pair),
-                        own,
-                        theirs,
-                    )
-                },
+                |pair| joined.excuses(zones, [cell_x, cell_z], pair, own, other),
                 &mut rival,
             );
             if found {
@@ -1101,85 +1213,99 @@ impl BodyWorld {
     }
 
     fn held_studs_push_in(&self, body: &Body, pose: VolumePose, out: &mut OverlapHit) -> bool {
+        (0..self.studs.count()).any(|e| self.held_stud_pushes_in(body, pose, e, out))
+    }
+
+    fn held_stud_pushes_in(
+        &self,
+        body: &Body,
+        pose: VolumePose,
+        e: usize,
+        out: &mut OverlapHit,
+    ) -> bool {
         let order = Order(&self.placed);
         let own = body.studs(pose);
         let cells = &self.studs;
-        for e in 0..cells.count() {
-            let (cell_x, cell_z) = (cells.cell_x[e], cells.cell_z[e]);
-            let excused = |pair: &PartPair| {
-                self.placed.get(&pair.owner).is_some_and(|other| {
-                    clear_or_mated(
-                        own,
-                        pair.held_instance as usize,
-                        other.body.studs(other.pose),
-                        &region_of(cell_x, cell_z, pair),
-                        &self.classes,
-                    )
-                })
-            };
-            let scan = |skips: &dyn Fn(i32) -> bool, hit: &mut OverlapHit| {
-                self.volumes
-                    .index
-                    .first_unexcused([cell_x, cell_z], cells, e, skips, excused, hit)
-            };
-            if !scan(&|owner| self.exemptions.bystands(owner), out) {
-                continue;
-            }
-            self.least_at(&order, scan, out);
-            out.cell_x = cell_x;
-            out.cell_z = cell_z;
-            out.candidate_instance = usize::try_from(out.candidate_instance)
-                .ok()
-                .and_then(|stud| body.studs.instance.get(stud))
-                .copied()
-                .unwrap_or(crate::volume::NO_PART_INSTANCE);
-            return true;
+        let (cell_x, cell_z) = (cells.cell_x[e], cells.cell_z[e]);
+        let excused = |pair: &PartPair| {
+            self.placed.get(&pair.owner).is_some_and(|other| {
+                clear_or_mated(
+                    own,
+                    pair.held_instance as usize,
+                    other.body.studs(other.pose),
+                    &region_of(cell_x, cell_z, pair),
+                    &self.classes,
+                )
+            })
+        };
+        let scan = |skips: &dyn Fn(i32) -> bool, hit: &mut OverlapHit| {
+            self.volumes
+                .index
+                .first_unexcused([cell_x, cell_z], cells, e, skips, excused, hit)
+        };
+        if !scan(&|owner| self.exemptions.bystands(owner), out) {
+            return false;
         }
-        false
+        self.least_at(&order, scan, out);
+        out.cell_x = cell_x;
+        out.cell_z = cell_z;
+        out.candidate_instance = usize::try_from(out.candidate_instance)
+            .ok()
+            .and_then(|stud| body.studs.instance.get(stud))
+            .copied()
+            .unwrap_or(crate::volume::NO_PART_INSTANCE);
+        true
     }
 
     fn placed_studs_push_in(&self, body: &Body, pose: VolumePose, out: &mut OverlapHit) -> bool {
+        (0..self.held.count()).any(|c| self.placed_stud_pushes_in(body, pose, c, out))
+    }
+
+    fn placed_stud_pushes_in(
+        &self,
+        body: &Body,
+        pose: VolumePose,
+        c: usize,
+        out: &mut OverlapHit,
+    ) -> bool {
         let order = Order(&self.placed);
         let own = body.studs(pose);
         let cells = &self.held;
-        for c in 0..cells.count() {
-            if cells.top_ldu[c] <= cells.bottom_ldu[c] {
-                continue;
-            }
-            let (cell_x, cell_z) = (cells.cell_x[c], cells.cell_z[c]);
-            let excused = |pair: &PartPair| {
-                self.placed.get(&pair.owner).is_some_and(|other| {
-                    clear_or_mated(
-                        other.body.studs(other.pose),
-                        pair.placed_instance as usize,
-                        own,
-                        &region_of(cell_x, cell_z, pair),
-                        &self.classes,
-                    )
-                })
-            };
-            let scan = |skips: &dyn Fn(i32) -> bool, hit: &mut OverlapHit| {
-                self.reach
-                    .index
-                    .first_unexcused([cell_x, cell_z], cells, c, skips, excused, hit)
-            };
-            if !scan(&|owner| self.exemptions.bystands(owner), out) {
-                continue;
-            }
-            self.least_at(&order, scan, out);
-            out.cell_x = cell_x;
-            out.cell_z = cell_z;
-            out.instance = self
-                .placed
-                .get(&out.owner)
-                .and_then(|placed| {
-                    let stud = usize::try_from(out.instance).ok()?;
-                    placed.body.studs.instance.get(stud).copied()
-                })
-                .unwrap_or(crate::volume::NO_PART_INSTANCE);
-            return true;
+        if cells.top_ldu[c] <= cells.bottom_ldu[c] {
+            return false;
         }
-        false
+        let (cell_x, cell_z) = (cells.cell_x[c], cells.cell_z[c]);
+        let excused = |pair: &PartPair| {
+            self.placed.get(&pair.owner).is_some_and(|other| {
+                clear_or_mated(
+                    other.body.studs(other.pose),
+                    pair.placed_instance as usize,
+                    own,
+                    &region_of(cell_x, cell_z, pair),
+                    &self.classes,
+                )
+            })
+        };
+        let scan = |skips: &dyn Fn(i32) -> bool, hit: &mut OverlapHit| {
+            self.reach
+                .index
+                .first_unexcused([cell_x, cell_z], cells, c, skips, excused, hit)
+        };
+        if !scan(&|owner| self.exemptions.bystands(owner), out) {
+            return false;
+        }
+        self.least_at(&order, scan, out);
+        out.cell_x = cell_x;
+        out.cell_z = cell_z;
+        out.instance = self
+            .placed
+            .get(&out.owner)
+            .and_then(|placed| {
+                let stud = usize::try_from(out.instance).ok()?;
+                placed.body.studs.instance.get(stud).copied()
+            })
+            .unwrap_or(crate::volume::NO_PART_INSTANCE);
+        true
     }
 
     fn least_at(

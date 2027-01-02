@@ -657,6 +657,10 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly spriteMaterials: MeshBasicNodeMaterial[] = [];
   private readonly partGlyphMaterials: MeshBasicNodeMaterial[] = [];
   private readonly dots = dotMaterial();
+  readonly dotSample = new Mesh(
+    instancedQuad(1, { dotCentre: new Float32Array(VEC4), dotColor: new Float32Array(VEC4) }),
+    this.dots,
+  );
   private readonly dimmedDots = dotMaterial(true);
   private readonly outlines = new LineBasicNodeMaterial({
     color: OUTLINE_COLOR,
@@ -926,7 +930,6 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.markerAnchorZ = 0;
     this.placeGroup(this.markerGroup, 0, 0);
     this.worldMarkersStale = true;
-    if (this.worldMarkerGroup.visible) this.refreshWorldMarkers();
     this.padMarkerTiles();
   }
 
@@ -1153,6 +1156,20 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.held.rebase(renderOriginX, renderOriginZ);
     this.fitHeld.visible = false;
     this.trackJoins.rebase(renderOriginX, renderOriginZ);
+  }
+
+  rebuildNext(): boolean {
+    const batch = this.dirty.pop();
+    if (batch) this.rebuild(batch);
+    return batch !== undefined;
+  }
+
+  showEveryDetail(): void {
+    if (this.heldStale) this.showHeld();
+    this.showDetail(FULL_DETAIL);
+    this.markerGroup.visible = true;
+    this.worldMarkerGroup.visible = true;
+    this.refreshWorldMarkers();
   }
 
   prepare(scale: Float64Array): void {

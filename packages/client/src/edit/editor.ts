@@ -181,6 +181,7 @@ import {
   type OverlapHit,
   type PartSink,
   type PartSolid,
+  type WantedShape,
   PartTally,
   type PlacementChoice,
   type PlacementContents,
@@ -217,6 +218,7 @@ import {
 import {
   FOOTPRINT_SEGMENT_FLOATS,
   FootprintColumns,
+  IdList,
   VersionChanges,
   TRACK_FAMILY,
 } from "@brr/domain";
@@ -518,13 +520,13 @@ import {
   SETTLE_MOVED,
   SETTLE_POSE,
   SLANTED_JOINT_FLOATS,
-  SLANTED_PART_FLOATS,
   SEAT_TURN,
   SlantedSeatQuery,
   type SlantedEngine,
   packedHasSlanted,
   slantedRebuild,
   type SlantedRebuild,
+  posedParts,
 } from "../layout/kernel-slanted.ts";
 import { HeldSides } from "./held-sides.ts";
 import { withStreetMarks } from "./held-streets.ts";
@@ -2484,6 +2486,13 @@ interface TippedFrom {
   readonly source: string;
   readonly model: ModelConnectors;
   readonly orientation: number;
+}
+
+interface BodyShapes {
+  readonly item: string;
+  placeable: Placeable;
+  readonly parts: Set<number>;
+  readonly supplied: Set<number>;
 }
 
 interface TipTried {
@@ -4809,6 +4818,8 @@ function explained(detail: string): Reason {
   return { code: REASON.explained, subjects: [], detail };
 }
 
+const NOTHING_ON_TABLE = explained(nothingOnLevel("the table"));
+
 interface SettledFill {
   readonly text: string | null;
   readonly cause: Reason | null;
@@ -6316,33 +6327,28 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly restingViews = new PlacedViewList();
   private readonly restingOwners = new OwnerList();
   private liftHeldSupport: HeldSupport | null = null;
-  private liftChecked: Connected | null = null;
-  private liftAccepted = false;
-  private liftCheckedAt: LatticePose | null = null;
+  private readonly liftOwners = new IdList();
+  private liftConnected: Connected | null = null;
+  private liftPose: LatticePose | null = null;
+  private liftableTopLdu = 0;
+  private readonly askLift = (): boolean => {
+    const connected = this.liftConnected;
+    const pose = this.liftPose;
+    if (connected === null || pose === null) throw new Error("no lift is being asked");
+    return this.search.standsLifting(
+      connected,
+      pose,
+      RESTS_ON_TABLE_Y_PLATES,
+      this.liftableTopLdu,
+      this.liftOwners,
+      this.liftChoice.overlap,
+    );
+  };
   private liftPlanModel: PlacedModel | null = null;
   private readonly placedViews = new Map<number, KeptPlacedView>();
   private readonly hiddenLayers = new Map<number, Subject>();
   private readonly toldHidden = new WeakMap<Reason, Reason>();
   private readonly overlappedPartBoxes = new WeakMap<PlacedModel, Float64Array>();
-  private readonly checkLiftedPose = (): void => {
-    const connected = this.liftChecked;
-    const pose = this.liftCheckedAt;
-    if (!connected || !pose) return;
-    if (this.liftAnswered >= 0) {
-      const answer = this.groupLiftAnswers;
-      answer.at = this.liftAnswered * GROUP_LIFT_WORDS;
-      this.liftAnswered = -1;
-      this.liftAccepted = answer.next() === 1;
-      answer.overlap(this.liftChoice.overlap);
-      return;
-    }
-    this.liftAccepted = this.search.accepts(
-      connected,
-      pose,
-      RESTS_ON_TABLE_Y_PLATES,
-      this.liftChoice.overlap,
-    );
-  };
   private readonly meetsLiftedInPlan = (box: WorldBox): boolean =>
     this.liftPlanModel?.meetsInPlan(box) ?? false;
   private readonly viewOfPlaced = (owner: number): PlacedModelView | null =>
@@ -6419,7 +6425,6 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly leftJoints = new PartnerCounts();
   private leftHeld: GroupEdit | null = null;
   private leftTargets: ReadonlyArray<PlacementPose> | null = null;
-  private readonly liftWithdrawn = new Set<number>();
   private readonly liftSkipScratch: ScratchTrackSkip = { moving: new Set(), owners: new Set() };
   private liftSkip = NO_TRACK_SKIP;
   private modelInsert: {
@@ -6952,6 +6957,11 @@ export class Editor implements IEditor, IEditedWorld {
   private slantedSourcesPending = 0;
   private slantedPartsCount = 0;
   private readonly slantedParts = new WeakMap<object, Placeable>();
+  private readonly joinedShapes = {
+    bodies: new Map<number, BodyShapes>(),
+    released: new Map<number, Placeable>(),
+    owed: false,
+  };
   private readonly slantedIds = new Set<string>();
   private readonly slantedModels = new WeakSet<object>();
   private slantedPartsStaged = -1;
@@ -7226,6 +7236,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.pendingCompletion("interaction") !== "",
     );
     layoutLink.onAnswers(this.layoutAnswered);
+    layoutLink.onShapesWanted((wanted) => void this.loadShapes(wanted));
     layoutLink.onFailure(this.layoutFailed);
     catalog.onSwap(async (previous, next) => {
       await this.undrawnMerged(previous, next);
@@ -7237,6 +7248,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (this.solidsAwaited) void Promise.resolve().then(() => this.solidsArrived());
       if (this.trackWorld.solidsAwaited())
         void Promise.resolve().then(() => this.trackSolidsArrived());
+      if (this.joinedShapes.owed) void Promise.resolve().then(() => this.supplyShapes());
     });
     plans.subscribe(() => this.plansChanged());
     this.update({ activePlan: plans.activePlanId() });
@@ -7627,7 +7639,6 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly levelOwners: number[] = [];
   private aimedOnLevel = false;
   private raisedLevel: RaisedChoice | null = null;
-  private tableLevel: RaisedChoice | null = null;
   private levelVersion = -1;
   private levelOrigins: ReadonlyArray<number> = [];
 
@@ -9701,6 +9712,7 @@ export class Editor implements IEditor, IEditedWorld {
     const previous = this.connected.get(checked.id);
     if (previous !== undefined) {
       this.layoutLink.slantedRelease(previous);
+      this.releaseShapes(this.layoutLink.bodyId(previous), checked);
       this.slantedBodies.delete(previous.studs.model);
       this.slantedSources.delete(previous.studs.model);
       this.slantedParts.delete(previous.studs.model);
@@ -14826,21 +14838,18 @@ export class Editor implements IEditor, IEditedWorld {
       const model = connected.studs.model;
       const placeable = this.slantedParts.get(model);
       if (placeable === undefined || !this.slantedIds.has(placeable.id)) continue;
-      const { count, partIndex, matrices } = placeable.partTransforms;
-      const parts = new Float64Array(1 + count * SLANTED_PART_FLOATS);
       const ready: Array<readonly [number, PartSolid]> = [];
-      parts[0] = count;
+      const { count, partIndex } = placeable.partTransforms;
       for (let i = 0; i < count; i++) {
         const part = partIndex[i] ?? 0;
-        const at = 1 + i * SLANTED_PART_FLOATS;
-        parts[at] = part;
-        parts.set(matrices.subarray(i * 12, i * 12 + 12), at + 1);
         const state = solids.readiness(part);
         if (state === "ready") ready.push([part, solids.solid(part)]);
         else if (state === "loading") waiting.add(part);
       }
-      this.layoutLink.slantedParts(connected, parts, ready);
+      this.search.supplyShapes(connected, posedParts(placeable.partTransforms), ready);
     }
+    this.shapesArrived();
+    void Promise.resolve().then(() => this.refreshPreview(this.replayOrRehoverNow));
     if (waiting.size > 0) {
       void this.catalog.loadPartSolids(waiting).then(() => {
         if (this.layoutModule.status.state === "loaded") {
@@ -14849,6 +14858,86 @@ export class Editor implements IEditor, IEditedWorld {
         }
       });
     }
+  }
+
+  private releaseShapes(body: number, placeable: Placeable): void {
+    this.joinedShapes.released.set(body, placeable);
+    this.joinedShapes.bodies.get(body)?.supplied.clear();
+  }
+
+  private reconnectShapes(connected: Connected, placeable: Placeable): void {
+    const body = this.layoutLink.bodyId(connected);
+    for (const [id, released] of this.joinedShapes.released) {
+      if (released.id === placeable.id) this.joinedShapes.released.delete(id);
+    }
+    const shapes = this.joinedShapes.bodies.get(body);
+    if (shapes === undefined) return;
+    shapes.placeable = placeable;
+    this.joinedShapes.owed = true;
+    void Promise.resolve().then(() => this.supplyShapes());
+  }
+
+  private async loadShapes(wanted: ReadonlyArray<WantedShape>): Promise<void> {
+    const loading = new Set<number>();
+    const items = new Map(this.joinedShapes.released);
+    for (const connected of this.connected.values()) {
+      const placeable = this.slantedParts.get(connected.studs.model);
+      if (placeable !== undefined) items.set(this.layoutLink.bodyId(connected), placeable);
+    }
+    for (const { body, instance } of wanted) {
+      const placeable = items.get(body);
+      const part = placeable?.partTransforms.partIndex[instance];
+      if (placeable === undefined || part === undefined) continue;
+      let shapes = this.joinedShapes.bodies.get(body);
+      if (shapes === undefined) {
+        shapes = { item: placeable.id, placeable, parts: new Set(), supplied: new Set() };
+        this.joinedShapes.bodies.set(body, shapes);
+      }
+      shapes.parts.add(part);
+      shapes.supplied.delete(part);
+      loading.add(part);
+    }
+    if (loading.size === 0) return;
+    await this.catalog.loadPartSolids(loading);
+    this.joinedShapes.owed = true;
+    this.supplyShapes();
+  }
+
+  private supplyShapes(): void {
+    if (!this.joinedShapes.owed || this.layoutModule.status.state !== "loaded") return;
+    const solids = this.catalog.partSolids();
+    this.joinedShapes.owed = false;
+    let supplied = false;
+    for (const [body, shapes] of this.joinedShapes.bodies) {
+      if (shapes.supplied.size === shapes.parts.size) continue;
+      const connected = this.connected.get(shapes.item);
+      if (connected === undefined || this.layoutLink.bodyId(connected) !== body) continue;
+      const ready: Array<readonly [number, PartSolid]> = [];
+      for (const part of shapes.parts) {
+        if (shapes.supplied.has(part)) continue;
+        if (solids.readiness(part) !== "ready") {
+          this.joinedShapes.owed = true;
+          continue;
+        }
+        shapes.supplied.add(part);
+        ready.push([part, solids.solid(part)]);
+      }
+      if (ready.length === 0) continue;
+      this.search.supplyShapes(connected, posedParts(shapes.placeable.partTransforms), ready);
+      supplied = true;
+    }
+    if (!supplied) return;
+    this.shapesArrived();
+    this.replayShapesWaits();
+    this.refreshPreview(this.replayOrRehoverNow);
+  }
+
+  private shapesArrived(): void {
+    this.search.shapesChanged();
+    this.tipThatMisfits = null;
+    this.facts.noteShapesArrived();
+    this.queueFactFlush();
+    this.forgetWaitingAim();
   }
 
   private leaveSlanted(
@@ -16600,6 +16689,7 @@ export class Editor implements IEditor, IEditedWorld {
     for (let s = 0; s < steps; s++) {
       if (!this.mayLiftCleanly(s + 1)) continue;
       const at = this.liftStepAt(pose, s, window);
+      if (!this.standsLifting(placeable, connected, at)) continue;
       const clean = this.liftUnder(placeable, connected, at, this.stepLift);
       if (clean.kind === "lifts" && this.liftCovered(clean.lifted, s + 1)) {
         return this.offerOf(at, clean);
@@ -16630,6 +16720,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (cover === "exposed") continue;
       const at = this.liftStepAt(pose, s, window);
       if (cover === "covered") {
+        if (!this.standsLifting(placeable, connected, at)) continue;
         const swap = this.liftUnder(placeable, connected, at, this.stepLift);
         if (swap.kind !== "lifts") continue;
         const clear = this.clearStepAsNear(placeable, connected, pose, window, s, steps);
@@ -16672,7 +16763,8 @@ export class Editor implements IEditor, IEditedWorld {
 
   private fitsClear(placeable: Placeable, connected: Connected, pose: LatticePose): boolean {
     return (
-      this.search.accepts(connected, pose, RESTS_ON_TABLE_Y_PLATES, this.liftChoice.overlap) &&
+      this.standsLifting(placeable, connected, pose) &&
+      this.liftOwners.count === 0 &&
       this.heldPoseRefusal(placeable, pose) === null
     );
   }
@@ -17075,26 +17167,32 @@ export class Editor implements IEditor, IEditedWorld {
     const flat = (tops[HIGHEST_TOP] ?? 0) <= baseTopLdu;
     const lifted = into.lifted;
     lifted.clear();
-    const choice = this.liftChoice;
-    this.liftChecked = connected;
-    this.liftCheckedAt = pose;
-    try {
-      for (;;) {
-        this.search.withdrawn(this.liftWithdrawnFor(withheld, lifted), this.checkLiftedPose);
-        if (this.liftAccepted) break;
-        const blocker = this.searchModels.get(choice.overlap.owner);
-        if (blocker && earlier?.has(blocker)) return NO_LIFT;
-        if (!blocker || !liesUnder(blocker, pose.yPlates * PLATE_LDU + baseTopLdu)) {
-          return this.stoppedLift(placeable, pose, lifted, blocker);
-        }
-        lifted.set(choice.overlap.owner, blocker);
+    const { overlap } = this.liftChoice;
+    if (this.liftAnswered >= 0) {
+      const answer = this.groupLiftAnswers;
+      answer.at = this.liftAnswered * GROUP_LIFT_WORDS;
+      this.liftAnswered = -1;
+      const accepted = answer.next() === 1;
+      answer.overlap(overlap);
+      const blocker = this.searchModels.get(overlap.owner);
+      if (accepted || !blocker || !liesUnder(blocker, pose.yPlates * PLATE_LDU + baseTopLdu)) {
+        return NO_LIFT;
       }
-    } finally {
-      this.liftChecked = null;
-      this.liftCheckedAt = null;
+    }
+    const stands = this.standsLifting(placeable, connected, pose, withheld);
+    const owners = this.liftOwners;
+    for (let k = 0; k < owners.count; k++) {
+      const owner = owners.at(k);
+      const model = this.searchModel(owner);
+      if (earlier?.has(model)) return NO_LIFT;
+      lifted.set(owner, model);
+    }
+    if (!stands) {
+      const blocker = this.searchModels.get(overlap.owner);
+      if (blocker && earlier?.has(blocker)) return NO_LIFT;
+      return this.stoppedLift(placeable, pose, lifted, blocker);
     }
     if (
-      !this.liftAccepted ||
       lifted.size === 0 ||
       (flat && !this.swapsForCoveredPlates(placeable, connected.volumes, pose, lifted))
     ) {
@@ -17135,16 +17233,21 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private liftWithdrawnFor(
-    withheld: ReadonlySet<number>,
-    lifted: LiftedModels,
-  ): ReadonlySet<number> {
-    if (withheld.size === 0) return lifted.owners;
-    const withdrawn = this.liftWithdrawn;
-    withdrawn.clear();
-    for (const id of withheld) withdrawn.add(id);
-    for (let i = 0; i < lifted.size; i++) withdrawn.add(lifted.ownerAt(i));
-    return withdrawn;
+  private standsLifting(
+    placeable: Placeable,
+    connected: Connected,
+    pose: LatticePose,
+    withheld: ReadonlySet<number> = NO_SEARCH_IDS,
+  ): boolean {
+    this.liftConnected = connected;
+    this.liftPose = pose;
+    this.liftableTopLdu = pose.yPlates * PLATE_LDU + (partTopsLdu(placeable)[BASE_TOP] ?? 0);
+    try {
+      return this.search.withdrawn(withheld, this.askLift);
+    } finally {
+      this.liftConnected = null;
+      this.liftPose = null;
+    }
   }
 
   private stoppedLift(
@@ -22213,7 +22316,7 @@ export class Editor implements IEditor, IEditedWorld {
     exempt: ReadonlySet<PlacedModel> = NO_MODELS,
   ): Reason | null {
     const level = this.raisedChoice();
-    if (level === null) return this.tableLevelRefusal(placeable, pose);
+    if (level === null) return this.tableLevelRefusal(placeable, pose, exempt);
     if (pose.yPlates >= level.plates) {
       const volumes = this.connectedOf(placeable).volumes;
       const owners = this.levelOwners;
@@ -22229,24 +22332,24 @@ export class Editor implements IEditor, IEditedWorld {
     return level.refusal;
   }
 
-  private tableLevelRefusal(placeable: Placeable, pose: LatticePose): Reason | null {
-    const view = this.levels.levels();
-    if (view === null || view.chosen === null) return null;
+  private tableLevelRefusal(
+    placeable: Placeable,
+    pose: LatticePose,
+    exempt: ReadonlySet<PlacedModel>,
+  ): Reason | null {
+    if (this.levelHold() === null || lowestOnTable(placeable, pose.yPlates)) return null;
     const volumes = this.connectedOf(placeable).volumes;
     const owners = this.levelOwners;
     const count = this.search.restingOnInto(volumes, pose, null, owners);
-    if (count === 0) return null;
     const held = this.heldUnderside(placeable, pose);
+    let restsOnAnother = false;
     for (let i = 0; i < count; i++) {
       const owner = this.searchModels.get(owners[i] ?? -1);
+      if (owner !== undefined && exempt.has(owner)) continue;
       if (owner === undefined || owner.bearsOnLevel(held, this.holdsLevel, Number.NaN)) return null;
+      restsOnAnother = true;
     }
-    const known = this.tableLevel;
-    if (known?.view === view) return known.refusal;
-    const row = view.rows.find((each) => each.plates === view.chosen);
-    const next = { view, plates: 0, refusal: explained(nothingOnLevel(row?.text ?? "")) };
-    this.tableLevel = next;
-    return next.refusal;
+    return restsOnAnother ? NOTHING_ON_TABLE : null;
   }
 
   private heldUnderside(placeable: Placeable, pose: LatticePose): number {
@@ -31356,7 +31459,7 @@ export class Editor implements IEditor, IEditedWorld {
       const member = held.models[i];
       const pose = placement.modelPoses[i];
       if (member === undefined || pose === undefined) continue;
-      const refusal = this.tableLevelRefusal(member.placeable, pose);
+      const refusal = this.tableLevelRefusal(member.placeable, pose, held.exempt);
       if (refusal !== null)
         return { ...placement, refusal: this.refusedFor(member.placeable.id, pose, refusal) };
     }
@@ -35702,6 +35805,7 @@ export class Editor implements IEditor, IEditedWorld {
       } else this.layoutLink.slantedHold(connected, raw, slanted, rebuild);
       this.slantedParts.set(connected.studs.model, placeable);
       this.slantedPartsCount++;
+      if (this.joinedShapes.released.size > 0) this.reconnectShapes(connected, placeable);
       this.noteStudShapes(placeable, connected.model);
       this.warmUnseatable(placeable, connected.model);
     }

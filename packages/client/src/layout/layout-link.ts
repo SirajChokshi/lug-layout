@@ -50,6 +50,7 @@ import {
   type EngineReply,
   type EditorAnswer,
   type SlantedOpening,
+  type WantedShape,
   type KernelConnectorModel,
   type TileAlignInput,
   type PlayObstacleQuery,
@@ -995,6 +996,10 @@ class IdStack {
     words.push(this.top);
     for (let k = 0; k < this.top; k++) words.push(this.ids[k] ?? 0);
   }
+
+  copy(): Float64Array {
+    return this.ids.slice(0, this.top);
+  }
 }
 
 function sameNumbers(kept: ArrayLike<number>, now: ArrayLike<number>, count: number): boolean {
@@ -1081,6 +1086,7 @@ export class LayoutLink {
   private readonly waiters: Array<(error?: Error) => void> = [];
   private readonly runningWaiters: Array<() => void> = [];
   private readonly laidListeners: Array<() => void> = [];
+  private shapesListener: ((wanted: ReadonlyArray<WantedShape>) => void) | null = null;
   private closureListener: ((step: ClosureStepped) => void) | null = null;
   private envelopeListener: ((reply: EnvelopeReply) => void) | null = null;
   private supportAnswer: Extract<EngineReply, { kind: "support" }> | null = null;
@@ -1509,6 +1515,10 @@ export class LayoutLink {
     return this.endpoint;
   }
 
+  onShapesWanted(listener: (wanted: ReadonlyArray<WantedShape>) => void): void {
+    this.shapesListener = listener;
+  }
+
   onAnswers(listener: () => void): void {
     this.listeners.push(listener);
   }
@@ -1529,6 +1539,9 @@ export class LayoutLink {
       }
       case "failed":
         this.workerFailed(reply.reason);
+        return;
+      case "shapesWanted":
+        this.shapesListener?.(reply.wanted);
         return;
       case "twins":
         for (let k = 0; k < reply.roles.length; k++) {
@@ -2073,6 +2086,7 @@ export class LayoutLink {
         ) {
           const call = request.call;
           let to = 0;
+          let earlier: Int32Array | null = null;
           for (const kept of this.journal) {
             if (
               kept.kind === "engine" &&
@@ -2080,6 +2094,7 @@ export class LayoutLink {
               kept.call.body === call.body &&
               (call.op === "slantedRelease" || kept.call.op === call.op)
             ) {
+              if (kept.call.op === "slantedParts") earlier = kept.call.solids;
               continue;
             }
             this.journal[to++] = kept;
@@ -2088,6 +2103,12 @@ export class LayoutLink {
           const rebuild = this.restageable.get(call);
           if (rebuild && call.op === "slantedHold") {
             this.keepRestaged({ kind: "engine", call: { ...call, raw: NO_SLANTED } }, rebuild);
+          } else if (call.op === "slantedParts" && earlier !== null) {
+            const solids = Int32Array.from(new Set([...earlier, ...call.solids]));
+            this.journal.push({
+              kind: "engine",
+              call: { ...call, parts: call.parts.slice(), solids },
+            });
           } else if (call.op !== "slantedRelease") this.journal.push(structuredClone(request));
         }
         return;
@@ -2787,13 +2808,15 @@ export class LayoutLink {
   slantedJoints(body: PlacementBody, pose: KernelPose): Float64Array {
     const id = this.bodyId(body);
     const { x, z, yPlates, rot } = pose;
+    const withdrawn = this.withdrawnIds.copy();
     const answer = this.editorQuery(
-      `slantedJoints:${id}:${x},${z},${yPlates},${rot}`,
+      `slantedJoints:${id}:${x},${z},${yPlates},${rot}:${withdrawn.join(",")}`,
       (ticket) => ({
         op: "slantedJoints",
         ticket,
         body: id,
         pose: { x, z, yPlates, rot },
+        withdrawn,
       }),
     );
     return answer.op === "slantedJoints" ? answer.joints : new Float64Array(0);
@@ -3644,7 +3667,7 @@ export class LayoutLink {
     return slot.read(this.answerCursor);
   }
 
-  private nextEpoch(): void {
+  nextEpoch(): void {
     const words = this.epochWords;
     words[0] = this.epoch;
     this.changeWorld(words, words.length);

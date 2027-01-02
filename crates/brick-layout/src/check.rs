@@ -6,7 +6,7 @@ use crate::bodies::{BodyError, BodyWorld, CellScan, HeldBody};
 use crate::bridge::Proposals;
 use crate::face::Gender;
 use crate::ids::{PartKey, PlacementId};
-use crate::mate_zones::{Engagement, MateRow, ANY_INSTANCE};
+use crate::mate_zones::{holds_the_line, Engagement, MateRow, ANY_INSTANCE};
 use crate::placed::Region;
 use crate::plugin::LayoutPlugins;
 use crate::pose::LatticePose;
@@ -16,6 +16,7 @@ use crate::solver::{
     ConnectionSolver, ConnectorFact, Facing, MateRun, Mates, SolverError, Votes, NO_INSTANCE,
 };
 use crate::sparse::PartnerFilter;
+use crate::stud_lattice::{MateClasses, StudMate};
 use crate::units::SIXTEENTHS_PER_LDU;
 use crate::volume::{OverlapHit, VolumePose, NO_OVERLAP};
 use crate::world::{Held, World, WorldError};
@@ -96,8 +97,15 @@ pub enum CheckOp {
     Cursor { support: bool },
     Verdict,
     Overlap,
-    Walk { exemptable: bool },
+    Walk { exempt: WalkExempt },
     Support,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WalkExempt {
+    Never,
+    Studded,
+    Joined,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,7 +129,6 @@ pub enum Support {
     Hangs,
     Rests,
     RestsPressingUp,
-    RestsOnAddedPins,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,9 +143,16 @@ pub struct Checked {
     pub hit: OverlapHit,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Blockers<'a> {
+    pub found: &'a [OverlapHit],
+    pub stands_without: bool,
+}
+
 #[derive(Clone, Copy)]
 enum Exempt {
     Never,
+    Studded,
     Always,
     Mated { bridges: bool },
 }
@@ -274,6 +288,30 @@ fn engagement(fact: &ConnectorFact, spanned: &Spanned, shapes: &[SnapShape]) -> 
     }
 }
 
+fn stud_engagement(
+    stud: &StudMate,
+    fact: &ConnectorFact,
+    classes: &MateClasses,
+    shapes: &[SnapShape],
+) -> Engagement {
+    let spanned = Spanned {
+        partner_shape: classes
+            .member(stud.partner_class)
+            .map_or(u32::MAX, |(shape, _)| shape),
+        offset: stud.offset,
+        axis: stud.axis.code(),
+        at: stud.at,
+        partner_at: stud.partner_at,
+    };
+    engagement(fact, &spanned, shapes)
+}
+
+fn spans_hit(hit: OverlapHit, engaged: &Engagement) -> bool {
+    let bottom = f64::from(hit.bottom_sixteenths.max(hit.candidate_bottom_sixteenths));
+    let top = f64::from(hit.top_sixteenths.min(hit.candidate_top_sixteenths));
+    engaged.along == UP && engaged.from <= bottom && top <= engaged.to
+}
+
 fn volume_pose(pose: LatticePose) -> VolumePose {
     VolumePose {
         x: pose.x,
@@ -310,6 +348,7 @@ pub struct Checker {
     joints: Joints,
     owners: Vec<PlacementId>,
     slanted: Vec<(PluginMate, crate::mate_zones::SlantedJoint)>,
+    blockers: Vec<OverlapHit>,
 }
 
 impl Default for Checker {
@@ -324,11 +363,37 @@ impl Default for Checker {
             joints: Joints::default(),
             owners: Vec::new(),
             slanted: Vec::new(),
+            blockers: Vec::new(),
         }
     }
 }
 
 impl Checker {
+    pub fn blockers(
+        &mut self,
+        worlds: &mut CheckWorlds<'_>,
+        query: &CheckQuery<'_>,
+    ) -> Result<Blockers<'_>, CheckError> {
+        let held = HeldBody {
+            body: query.body,
+            pose: volume_pose(query.pose),
+        };
+        worlds
+            .bodies
+            .slanted_joints_into(held, query.moving, worlds.shapes, &mut self.slanted);
+        self.zones(worlds, query, held)?;
+        if worlds.bodies.zones_hang_on_order() {
+            return Ok(Blockers::default());
+        }
+        worlds
+            .bodies
+            .blockers(held, query.moving, &mut self.blockers)?;
+        Ok(Blockers {
+            found: &self.blockers,
+            stands_without: query.pose.y_plates == query.table_y_plates,
+        })
+    }
+
     pub fn check(
         &mut self,
         worlds: &mut CheckWorlds<'_>,
@@ -390,11 +455,11 @@ impl Checker {
                     &mut votes,
                 )?;
             }
-            CheckOp::Walk { exemptable } => {
-                let exempt = if exemptable {
-                    Exempt::Always
-                } else {
-                    Exempt::Never
+            CheckOp::Walk { exempt } => {
+                let exempt = match exempt {
+                    WalkExempt::Never => Exempt::Never,
+                    WalkExempt::Studded if self.slanted.is_empty() => Exempt::Studded,
+                    WalkExempt::Studded | WalkExempt::Joined => Exempt::Always,
                 };
                 checked.blocked = self.blocked(worlds, query, held, exempt, true, &mut votes)?;
             }
@@ -472,13 +537,16 @@ impl Checker {
         votes: &mut Option<u32>,
     ) -> Result<bool, CheckError> {
         let volumes = worlds.bodies.body_volumes(held.body)?;
-        if hinted
-            && matches!(exempt, Exempt::Never)
-            && worlds
-                .bodies
-                .first_hinted_overlap(volumes, held.pose, query.moving, &self.hints)?
-        {
-            return Ok(true);
+        if hinted && matches!(exempt, Exempt::Never | Exempt::Studded) {
+            if let Some(hit) =
+                worlds
+                    .bodies
+                    .first_hinted_overlap(volumes, held.pose, query.moving, &self.hints)?
+            {
+                if matches!(exempt, Exempt::Never) || !Self::stud_joins_hit(worlds, query, hit)? {
+                    return Ok(true);
+                }
+            }
         }
         let overlapping = worlds.bodies.first_overlapping_cell(
             volumes,
@@ -491,10 +559,13 @@ impl Checker {
             self.remember(overlapping);
             let zoned = match exempt {
                 Exempt::Never => false,
+                Exempt::Studded if !Self::stud_joins_hit(worlds, query, self.hit)? => {
+                    return Ok(true);
+                }
                 Exempt::Always if hinted && !self.hit_pair_joins(worlds, query)? => {
                     return Ok(true);
                 }
-                Exempt::Always => self.zones(worlds, query, held)? > 0,
+                Exempt::Always | Exempt::Studded => self.zones(worlds, query, held)? > 0,
                 Exempt::Mated { bridges } if votes.is_some() => {
                     self.voted(worlds, query, bridges, votes)? > 0
                         && self.zones(worlds, query, held)? > 0
@@ -553,15 +624,54 @@ impl Checker {
         )? {
             return Ok(true);
         }
-        Ok(query
+        let mut named = query
             .plugin_mates
             .iter()
-            .chain(self.slanted.iter().map(|(mate, _)| mate))
-            .any(|mate| {
-                mate.held_instance == instance
-                    && mate.owner == hit.owner as u32
-                    && mate.instance == hit.instance as u32
-            }))
+            .chain(self.slanted.iter().map(|(mate, _)| mate));
+        if named.any(|mate| {
+            mate.held_instance == instance
+                && mate.owner == hit.owner as u32
+                && mate.instance == hit.instance as u32
+        }) {
+            return Ok(true);
+        }
+        if Self::stud_joins_hit(worlds, query, hit)? {
+            return Ok(true);
+        }
+        self.gather(worlds.solver, query, Mates::NamingParts)?;
+        let part = query.solver_part;
+        let facts = worlds.solver.facts(part).unwrap_or_default();
+        for mate in self.mates.iter().filter(|mate| mate.partner == hit.owner) {
+            let fact = fact_of(facts, part, mate.connector)?;
+            if mate
+                .spanned
+                .is_some_and(|spanned| spans_hit(hit, &engagement(&fact, &spanned, worlds.shapes)))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn stud_joins_hit(
+        worlds: &mut CheckWorlds<'_>,
+        query: &CheckQuery<'_>,
+        hit: OverlapHit,
+    ) -> Result<bool, CheckError> {
+        let shapes = worlds.shapes;
+        let theirs = worlds.bodies.placed_part_box(hit.owner, hit.instance);
+        Ok(worlds.solver.studs_mate_with(
+            query.solver_part,
+            query.pose,
+            hit.owner,
+            |stud, fact, classes| spans_hit(hit, &stud_engagement(stud, fact, classes, shapes)),
+            |stud, fact, classes| {
+                fact.instance == hit.candidate_instance
+                    && theirs.as_ref().is_some_and(|theirs| {
+                        holds_the_line(theirs, &stud_engagement(stud, fact, classes, shapes))
+                    })
+            },
+        )?)
     }
 
     fn gather(
@@ -714,11 +824,7 @@ impl Checker {
             self.joints.fresh();
         }
         let support = if !carried {
-            if self.bridged(worlds, query)? > 0 {
-                Support::RestsOnAddedPins
-            } else {
-                Support::Hangs
-            }
+            Support::Hangs
         } else if presses_up {
             Support::RestsPressingUp
         } else {
